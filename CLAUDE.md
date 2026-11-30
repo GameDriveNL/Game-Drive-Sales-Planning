@@ -4,7 +4,7 @@
 
 ## What Is This Project?
 
-GameDrive Sales Planning Tool — a Next.js 14 + Supabase app for a Dutch PR & marketing agency (Game Drive) that manages game sales across Steam, PlayStation, Xbox, Nintendo, and Epic.
+GameDrive Sales Planning Tool — a Next.js 15 + Supabase app for a Dutch PR & marketing agency (Game Drive) that manages game sales across Steam, PlayStation, Xbox, Nintendo, and Epic.
 
 **Two major systems:**
 1. **Sales Planning Tool** (MVP complete) — Gantt timeline for scheduling game sales with cooldown validation, multi-client support, Steam analytics, Excel export
