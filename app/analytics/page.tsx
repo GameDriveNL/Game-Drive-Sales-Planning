@@ -3136,7 +3136,7 @@ export default function AnalyticsPage() {
                 .filter(name => !noSalesProducts.some(r => r.product_name === name))
                 .map(name => (
                   <option key={`wishlist-${name}`} value={name}>
-                    {name} — wishlists only
+                    {name} (wishlists only)
                   </option>
                 ))}
             </select>
