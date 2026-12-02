@@ -3129,7 +3129,7 @@ export default function AnalyticsPage() {
                 .filter(r => !products.includes(r.product_name))
                 .map(r => (
                   <option key={`nosales-${r.product_name}`} value={r.product_name}>
-                    {r.product_name} — no sales
+                    {r.product_name} (no sales)
                   </option>
                 ))}
               {products.length === 0 && wishlistGames
