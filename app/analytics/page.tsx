@@ -1234,6 +1234,8 @@ export default function AnalyticsPage() {
     
     const config = statConfig[widget.config.statKey || 'totalRevenue']
     const value = summaryStats?.[widget.config.statKey as keyof SummaryStats] || 0
+    // The Steam sync stores sales net of returns and no return counts, so 0 here means "unknown"
+    const returnsUnknown = widget.config.statKey === 'refundRate' && value === 0
 
     return (
       <div className={styles.statCard}>
@@ -1245,8 +1247,8 @@ export default function AnalyticsPage() {
             </svg>
           </div>
         </div>
-        <div className={styles.statValue}>{config.format(value as number)}</div>
-        <div className={styles.statSubtext}>{config.label}</div>
+        <div className={styles.statValue}>{returnsUnknown ? 'n/a' : config.format(value as number)}</div>
+        <div className={styles.statSubtext}>{returnsUnknown ? 'Returns not tracked yet' : config.label}</div>
       </div>
     )
   }
@@ -3580,7 +3582,7 @@ export default function AnalyticsPage() {
                             {row.margin_pct === null ? '—' : `${row.margin_pct.toFixed(0)}%`}
                           </td>
                           <td style={{ padding: '10px 12px', textAlign: 'right', color: row.refund_rate > 5 ? '#dc2626' : '#475569' }}>
-                            {row.refund_rate.toFixed(1)}%
+                            {row.refund_rate === 0 ? 'n/a' : `${row.refund_rate.toFixed(1)}%`}
                           </td>
                         </tr>
                       )
