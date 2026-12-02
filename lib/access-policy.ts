@@ -70,6 +70,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'reports': p('analytics', 'analytics', 'client'),
   'steam-wishlists': p('analytics', 'analytics', 'client'),
   'steam-bundles': p('analytics', 'analytics', 'client'),
+  'annotations': p('analytics', 'analytics', 'client'),
 
   // PR coverage
   'backfill': p('pr_coverage', 'pr_coverage', 'unrestricted'),

@@ -947,7 +947,11 @@ ${social && social.total_posts > 0 ? `
                 const eventDates: Record<string, EventAnnotation[]> = {}
                 for (const ev of (reportData?.eventAnnotations || [])) {
                   if (!ev.event_date) continue
-                  const d = String(ev.event_date).split('T')[0]
+                  // A day without a revenue point (before launch, say) moves to the
+                  // closest earlier point so its marker is not lost
+                  const on = String(ev.event_date).split('T')[0]
+                  if (!data.length || on < data[0].date || on > data[data.length - 1].date) continue
+                  const d = [...data].reverse().find(point => point.date <= on)?.date || on
                   if (!eventDates[d]) eventDates[d] = []
                   eventDates[d].push(ev)
                 }

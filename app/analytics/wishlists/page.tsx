@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
+import { useChartAnnotations, AnnotationPanel, AnnotationMarkers } from '../../components/ChartAnnotations'
+import type { ChartAnnotation } from '@/lib/chart-annotations'
 
 interface WishlistRow {
   id: string
@@ -64,7 +66,7 @@ function formatCurrency(n: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(n)
 }
 
-function WishlistChart({ data, storePageLiveDate }: { data: WishlistRow[]; storePageLiveDate?: string | null }) {
+function WishlistChart({ data, storePageLiveDate, annotations }: { data: WishlistRow[]; storePageLiveDate?: string | null; annotations: ChartAnnotation[] }) {
   if (data.length < 2) return null
 
   // Sort by date ascending for the chart
@@ -168,6 +170,9 @@ function WishlistChart({ data, storePageLiveDate }: { data: WishlistRow[]; store
           )
         })}
 
+        <AnnotationMarkers annotations={annotations} top={PAD.top} bottom={PAD.top + chartH}
+          x={date => date >= xMinDate && date <= xMaxDate ? dateToX(date) : null} />
+
         {/* Store-page-live anchor marker */}
         {anchorBeforeData && storePageLiveDate && (
           <g>
@@ -233,6 +238,7 @@ export default function WishlistsPage() {
   const [games, setGames] = useState<GameMeta[]>([])
   const [selectedClient, setSelectedClient] = useState('')
   const [selectedGame, setSelectedGame] = useState('')
+  const chartNotes = useChartAnnotations(selectedClient, { gameId: selectedGame })
 
   // Store-page-live-date editor state
   const [editingStoreDate, setEditingStoreDate] = useState(false)
@@ -761,6 +767,8 @@ export default function WishlistsPage() {
             )}
           </div>
 
+          {selectedClient && <AnnotationPanel clientId={selectedClient} state={chartNotes} />}
+
           {!selectedGame && (
             <div style={{ ...cardStyle, textAlign: 'center', padding: '60px 20px', color: '#94a3b8' }}>
               Select a client and game above to view wishlist & bundle data.
@@ -817,6 +825,7 @@ export default function WishlistsPage() {
                     <WishlistChart
                       data={wishlistData}
                       storePageLiveDate={selectedGameMeta?.store_page_live_date || null}
+                      annotations={chartNotes.annotations}
                     />
                   )}
 

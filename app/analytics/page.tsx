@@ -30,6 +30,8 @@ import type {
   DashboardWidget,
 } from './types'
 import { toNumber, safeDivide, isSalePrice, calculateDiscountPct, DEFAULT_WIDGETS } from './utils'
+import { useChartAnnotations, AnnotationPanel, AnnotationMarkers, evenlySpacedX } from '../components/ChartAnnotations'
+import { bucketAnnotations, lastSpanDays } from '@/lib/chart-annotations'
 
 // Chart hover tooltips sit above their point, or below it when the point is near the top of the
 // chart, so a peak's tooltip is never cut off by the chart's edge.
@@ -66,6 +68,7 @@ export default function AnalyticsPage() {
   // Games with wishlist rows for the current filters, including ones with no sales yet
   const [wishlistGames, setWishlistGames] = useState<string[]>([])
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
+  const chartNotes = useChartAnnotations(selectedClient, { product: selectedProduct })
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all')
   const [hoveredPieSlice, setHoveredPieSlice] = useState<number | null>(null)
   const [hoveredLinePoint, setHoveredLinePoint] = useState<{ index: number; x: number; y: number } | null>(null)
@@ -1337,6 +1340,11 @@ export default function AnalyticsPage() {
                 }).join(' ')}
               />
 
+              {sampledData.length > 1 && (
+                <AnnotationMarkers annotations={chartNotes.annotations} top={padding.top} bottom={padding.top + chartHeight} size={6}
+                  x={evenlySpacedX(sampledData.map(d => d.date), padding.left, chartWidth / (sampledData.length - 1), lastSpanDays(chartData.map(d => d.date)))} />
+              )}
+
               {/* Data points */}
               {sampledData.map((d, i) => {
                 const x = padding.left + (i / (sampledData.length - 1)) * chartWidth
@@ -1490,6 +1498,10 @@ export default function AnalyticsPage() {
               </defs>
               <path d={areaPath} fill={`url(#areaGrad-${widget.id})`} />
               <polyline fill="none" stroke="#3b82f6" strokeWidth="2.5" points={linePath} />
+              {sampledData.length > 1 && (
+                <AnnotationMarkers annotations={chartNotes.annotations} top={padding.top} bottom={padding.top + chartHeight} size={6}
+                  x={evenlySpacedX(sampledData.map(d => d.date), padding.left, chartWidth / (sampledData.length - 1), lastSpanDays(chartData.map(d => d.date)))} />
+              )}
 
               {areaPoints.map((p, i) => (
                 <circle
@@ -1661,6 +1673,13 @@ export default function AnalyticsPage() {
       )
     }
 
+    const chartDates = chartData.map(d => d.date)
+    const notesByBar = bucketAnnotations(chartDates, chartNotes.annotations, lastSpanDays(chartDates))
+    const barNote = (idx: number) => {
+      const notes = notesByBar.get(idx)
+      return notes ? <span title={notes.map(a => a.title).join('\n')} style={{ cursor: 'help', fontSize: '11px' }}>📌</span> : null
+    }
+
     // Stacked bar chart rendering (revenue + units side by side)
     if (chartType === 'stacked-bar') {
       const maxTotal = Math.max(...chartData.map(d => d.revenue + d.units), 1)
@@ -1715,6 +1734,7 @@ export default function AnalyticsPage() {
                         <div className={styles.bar} style={{ height: `${Math.max(revenueHeight, 2)}%`, backgroundColor: saleColor, flex: 1 }} />
                         <div className={styles.bar} style={{ height: `${Math.max(unitHeight, 2)}%`, backgroundColor: '#8b5cf6', flex: 1 }} />
                       </div>
+                      {barNote(idx)}
                       <span className={styles.barLabel}>{formatDate(day.date, false, true)}</span>
                     </div>
                   )
@@ -1818,6 +1838,7 @@ export default function AnalyticsPage() {
                           }}
                         />
                       </div>
+                      {barNote(idx)}
                       <span className={styles.barLabel}>
                         {formatDate(day.date, false, true)}
                       </span>
@@ -2845,6 +2866,8 @@ export default function AnalyticsPage() {
               <path d={makeLine(d => d.adds)} fill="none" stroke="#16a34a" strokeWidth={2} />
               <path d={makeLine(d => d.dels)} fill="none" stroke="#dc2626" strokeWidth={1.5} strokeDasharray="4 2" />
               <path d={makeLine(d => d.purch)} fill="none" stroke="#2563eb" strokeWidth={2} />
+              <AnnotationMarkers annotations={chartNotes.annotations} top={cPad.top} bottom={cPad.top + plotH} size={4}
+                x={evenlySpacedX(chartData.map(([date]) => date), cPad.left, xStep)} />
               {chartData.filter((_, i) => i % Math.max(1, Math.floor(chartData.length / 8)) === 0 || i === chartData.length - 1).map(([date], idx) => {
                 const origIdx = chartData.findIndex(([d]) => d === date)
                 const x = cPad.left + origIdx * xStep
@@ -3176,6 +3199,8 @@ export default function AnalyticsPage() {
             No committed sales calendar. Period analysis uses price detection only.
           </div>
         ) : null}
+
+        <AnnotationPanel clientId={selectedClient} state={chartNotes} />
 
         {/* AI Insights Card */}
         {insights.length > 0 && (

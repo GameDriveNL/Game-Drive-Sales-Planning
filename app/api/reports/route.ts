@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { getDisplayMetrics, getPrimaryReach } from '@/lib/coverage-metrics'
+import { annotationType } from '@/lib/chart-annotations'
 
 function getSupabase() {
   return getServerSupabase()
@@ -556,8 +557,29 @@ export async function GET(request: NextRequest) {
       if (dateFrom) eventAnnQuery = eventAnnQuery.gte('event_date', dateFrom)
       if (dateTo) eventAnnQuery = eventAnnQuery.lte('event_date', dateTo)
 
-      const { data: eventAnnotations } = await eventAnnQuery
-      result.eventAnnotations = eventAnnotations || []
+      // Chart annotations (launch, pre-order, spikes), kept apart from PR. Notes
+      // without a game apply to every game of the client.
+      let chartQuery = supabase
+        .from('chart_annotations')
+        .select('id, game_id, annotation_type, event_date, title, notes')
+        .eq('client_id', clientId)
+
+      if (gameId && /^[0-9a-f-]{36}$/i.test(gameId)) chartQuery = chartQuery.or(`game_id.eq.${gameId},game_id.is.null`)
+      if (dateFrom) chartQuery = chartQuery.gte('event_date', dateFrom)
+      if (dateTo) chartQuery = chartQuery.lte('event_date', dateTo)
+
+      const [{ data: eventAnnotations }, { data: chartAnnotations }] = await Promise.all([eventAnnQuery, chartQuery])
+      result.eventAnnotations = [
+        ...(eventAnnotations || []),
+        ...(chartAnnotations || []).map(a => ({
+          id: a.id,
+          game_id: a.game_id,
+          event_type: annotationType(a.annotation_type).label,
+          event_date: a.event_date,
+          outlet_or_source: a.title,
+          notes: a.notes
+        }))
+      ]
     })())
 
     // --- Client & game info ---
