@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import { Client, Platform, PlatformEvent, Product, Game, Sale, SaleWithDetails } from '@/lib/types'
 import { validateSale } from '@/lib/validation'
+import { takesPart } from '@/lib/platform-sales'
 import { computeSaleTemporalStatus, getTemporalStatusColor, getTemporalStatusLabel, isValidPlanningDate, normalizeToLocalDate } from '@/lib/dateUtils'
 import styles from './PlatformSales.module.css'
 
@@ -67,11 +68,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     // Past sales read newest first
     if (showPast) list.reverse()
     return list.map(event => {
-      // Every sale on this platform that overlaps the platform sale's dates
       const joined = sales.filter(s =>
-        s.platform_id === event.platform_id &&
-        s.start_date <= event.end_date &&
-        s.end_date >= event.start_date &&
+        takesPart(s, event) &&
         (!filterClientId || s.product?.game?.client_id === filterClientId))
       return { event, joined }
     })
@@ -128,8 +126,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       const listed = product.product_platforms
       if (listed && listed.length > 0 && !listed.some(pp => pp.platform_id === event.platform_id)) continue
 
-      const overlapping = sales.some(s => s.product_id === product.id && s.platform_id === event.platform_id && s.start_date <= event.end_date && s.end_date >= event.start_date)
-      let blocked: string | null = overlapping ? 'already in' : null
+      let blocked: string | null = sales.some(s => s.product_id === product.id && takesPart(s, event)) ? 'already in' : null
       if (!blocked) {
         const check = validateSale({ product_id: product.id, platform_id: event.platform_id, start_date: event.start_date, end_date: event.end_date, sale_type: saleTypeFor(event) }, sales, platform)
         if (!check.valid) blocked = 'cooldown conflict'
@@ -278,7 +275,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                     </tbody>
                   </table>
                 ) : (
-                  <p className={styles.empty}>No product on {platform?.name || 'this platform'} has a sale during these dates{filterClientId ? ' for the selected client' : ''}.</p>
+                  <p className={styles.empty}>No product on {platform?.name || 'this platform'} has a sale for these dates{filterClientId ? ' for the selected client' : ''}.</p>
                 )}
 
                 {adding && platform && (() => {
