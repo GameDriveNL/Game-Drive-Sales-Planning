@@ -65,6 +65,19 @@
   white-space: nowrap;
 }
 
+/* Short sale blocks: give the status tags the whole width */
+.saleBlock.narrow {
+  padding: 0 3px;
+}
+
+.narrow .dragHandle {
+  gap: 3px;
+}
+
+.narrow .saleName {
+  display: none;
+}
+
 .maxDaysWarningIcon {
   margin-right: 3px;
 }

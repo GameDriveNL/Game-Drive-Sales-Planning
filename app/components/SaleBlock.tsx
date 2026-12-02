@@ -265,7 +265,7 @@ export default function SaleBlock({
     <>
       <div
         ref={setNodeRef}
-        className={`${styles.saleBlock} ${isDragging ? styles.dragging : ''} ${isResizing ? styles.resizing : ''} ${isSelected ? styles.selected : ''} ${exceedsMaxDays ? styles.exceedsMaxDays : ''}`}
+        className={`${styles.saleBlock} ${isDragging ? styles.dragging : ''} ${isResizing ? styles.resizing : ''} ${isSelected ? styles.selected : ''} ${exceedsMaxDays ? styles.exceedsMaxDays : ''} ${displayWidth < 90 ? styles.narrow : ''}`}
         style={style}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
