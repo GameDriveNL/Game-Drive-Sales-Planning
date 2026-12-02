@@ -23,6 +23,7 @@ import VersionManager from '../components/VersionManager'
 import DuplicateSaleModal from '../components/DuplicateSaleModal'
 import BulkEditSalesModal from '../components/BulkEditSalesModal'
 import StatCard from '../components/StatCard'
+import PlatformSales from '../components/PlatformSales'
 import { Sidebar } from '../components/Sidebar'
 import { GeneratedSale, CalendarVariation, generatedSaleToCreateFormat } from '@/lib/sale-calendar-generator'
 import { useUndo } from '@/lib/undo-context'
@@ -63,7 +64,7 @@ export default function GameDriveDashboard() {
   const [showVersionManager, setShowVersionManager] = useState(false)
   const [editingSale, setEditingSale] = useState<SaleWithDetails | null>(null)
   const [duplicatingSale, setDuplicatingSale] = useState<SaleWithDetails | null>(null)
-  const [viewMode, setViewMode] = useState<'gantt' | 'table' | 'analysis'>('gantt')
+  const [viewMode, setViewMode] = useState<'gantt' | 'table' | 'analysis' | 'platform'>('gantt')
   const [showEvents, setShowEvents] = useState(true)
   const [showCoverage, setShowCoverage] = useState(false)
   const [coverageByDate, setCoverageByDate] = useState<Record<string, CoverageDayData>>({})
@@ -764,12 +765,12 @@ export default function GameDriveDashboard() {
       )}
 
       <div className={styles.toolbar}>
-        <div className={styles.viewToggle}><button className={`${styles.toggleBtn} ${viewMode === 'gantt' ? styles.active : ''}`} onClick={() => setViewMode('gantt')}>Timeline</button><button className={`${styles.toggleBtn} ${viewMode === 'table' ? styles.active : ''}`} onClick={() => setViewMode('table')}>Table</button><button className={`${styles.toggleBtn} ${viewMode === 'analysis' ? styles.active : ''}`} onClick={() => setViewMode('analysis')}>Analysis</button></div>
+        <div className={styles.viewToggle}><button className={`${styles.toggleBtn} ${viewMode === 'gantt' ? styles.active : ''}`} onClick={() => setViewMode('gantt')}>Timeline</button><button className={`${styles.toggleBtn} ${viewMode === 'table' ? styles.active : ''}`} onClick={() => setViewMode('table')}>Table</button><button className={`${styles.toggleBtn} ${viewMode === 'analysis' ? styles.active : ''}`} onClick={() => setViewMode('analysis')}>Analysis</button><button className={`${styles.toggleBtn} ${viewMode === 'platform' ? styles.active : ''}`} onClick={() => setViewMode('platform')}>Platform Sales</button></div>
         <div className={styles.actions}><button className={styles.primaryBtn} onClick={() => setShowAddModal(true)}>+ Add Sale</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowImportModal(true)}>Import CSV</button>}<button className={styles.secondaryBtn} onClick={() => setShowVersionManager(true)}>📚 Versions</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => window.location.href = '/settings/clients'}>Manage Clients</button>}{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowPlatformSettings(true)}>Platform Settings</button>}<button className={styles.secondaryBtn} onClick={() => setShowExportModal(true)}>Export</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={fetchData}>Refresh</button>}</div>
       </div>
 
       <div className={styles.mainContent}>
-        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : sales} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} />) : (<SaleAnalysis sales={filteredSales} platforms={platforms} />)}
+        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : sales} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} />) : viewMode === 'analysis' ? (<SaleAnalysis sales={filteredSales} platforms={platforms} />) : (<PlatformSales platformEvents={platformEvents} platforms={platforms} sales={sales} products={products.filter(p => p.game?.sales_planning_enabled !== false && p.game?.client?.sales_planning_enabled !== false)} filterClientId={filterClientId} canEdit={canEdit} viewingVersion={!!activeVersionId} onAddSales={handleBulkImport} onEventsChanged={fetchPlatformEvents} />)}
       </div>
 
       {showCoverage && Object.keys(coverageByDate).length > 0 && (
