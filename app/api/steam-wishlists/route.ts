@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
+import { parseWishlistCsv } from '@/lib/wishlist-csv'
 
 function getSupabase() {
   return getServerSupabase()
@@ -30,9 +31,14 @@ export async function GET(request: NextRequest) {
 
     // Compute summary
     const rows = data || []
-    const latest = rows[0]
+    // Steam's export and API carry daily movements, not a running total, so
+    // without a recorded total the outstanding count is worked out from them.
+    const recorded = rows.find(r => r.total_wishlists != null)
+    const outstanding = Math.max(0, rows.reduce((sum, r) =>
+      sum + (r.additions || 0) - (r.deletions || 0) - (r.purchases_and_activations || 0) - (r.gifts || 0), 0))
     const summary = {
-      total_wishlists: latest?.total_wishlists || 0,
+      total_wishlists: recorded ? recorded.total_wishlists : outstanding,
+      total_is_calculated: !recorded,
       total_rows: rows.length,
       date_range: rows.length > 0 ? { from: rows[rows.length - 1].date, to: rows[0].date } : null,
       total_additions: rows.reduce((sum, r) => sum + (r.additions || 0), 0),
@@ -65,42 +71,20 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'file, game_id, and client_id are required' }, { status: 400 })
       }
 
-      const text = await file.text()
-      const lines = text.trim().split('\n')
-      if (lines.length < 2) {
-        return NextResponse.json({ error: 'CSV has no data rows' }, { status: 400 })
+      const parsed = parseWishlistCsv(await file.text())
+      if (parsed.error) {
+        return NextResponse.json({ error: parsed.error }, { status: 400 })
       }
-
-      // Parse CSV — expect: Date, Additions, Deletions, Purchases & Activations, Gifts, Total
-      const header = lines[0].toLowerCase()
-      const hasHeader = header.includes('date') || header.includes('wishlist')
-
-      const rows: Record<string, unknown>[] = []
-      for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
-        const cols = lines[i].split(',').map(c => c.trim().replace(/"/g, ''))
-        if (cols.length < 2) continue
-
-        const dateStr = cols[0]
-        // Try parsing date
-        const date = new Date(dateStr)
-        if (isNaN(date.getTime())) continue
-
-        rows.push({
-          game_id: gameId,
-          client_id: clientId,
-          date: date.toISOString().split('T')[0],
-          additions: parseInt(cols[1]) || 0,
-          deletions: parseInt(cols[2]) || 0,
-          purchases_and_activations: parseInt(cols[3]) || 0,
-          gifts: parseInt(cols[4]) || 0,
-          total_wishlists: parseInt(cols[5]) || null,
-          source: 'csv_import',
-        })
-      }
-
-      if (rows.length === 0) {
+      if (parsed.rows.length === 0) {
         return NextResponse.json({ error: 'No valid rows found in CSV' }, { status: 400 })
       }
+
+      const rows = parsed.rows.map(row => ({
+        ...row,
+        game_id: gameId,
+        client_id: clientId,
+        source: 'csv_import',
+      }))
 
       const { error } = await supabase
         .from('steam_wishlists')

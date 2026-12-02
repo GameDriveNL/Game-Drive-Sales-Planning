@@ -38,6 +38,7 @@ export default function StatCard({
   warning
 }: StatCardProps) {
   const [showTooltip, setShowTooltip] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [tooltipPosition, setTooltipPosition] = useState<'bottom' | 'top'>('bottom')
   const cardRef = useRef<HTMLDivElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
@@ -55,7 +56,7 @@ export default function StatCard({
         setTooltipPosition('bottom')
       }
     }
-  }, [showTooltip])
+  }, [showTooltip, expanded])
 
   const hasTooltip = tooltipItems && tooltipItems.length > 0
 
@@ -64,7 +65,7 @@ export default function StatCard({
       ref={cardRef}
       className={`${styles.statCard} ${onClick ? styles.clickable : ''} ${warning ? styles.warning : ''}`}
       onMouseEnter={() => setShowTooltip(true)}
-      onMouseLeave={() => setShowTooltip(false)}
+      onMouseLeave={() => { setShowTooltip(false); setExpanded(false) }}
       onClick={onClick}
     >
       <div className={styles.statIcon} style={{ backgroundColor: iconColor }}>
@@ -81,12 +82,13 @@ export default function StatCard({
         <div 
           ref={tooltipRef}
           className={`${styles.tooltip} ${styles[tooltipPosition]}`}
+          onClick={(e) => { if (hasTooltip && tooltipItems.length > 5) e.stopPropagation() }}
         >
           {tooltipTitle && <div className={styles.tooltipTitle}>{tooltipTitle}</div>}
           
           {hasTooltip ? (
-            <div className={styles.tooltipList}>
-              {tooltipItems.slice(0, 5).map((item, idx) => (
+            <div className={`${styles.tooltipList} ${expanded ? styles.tooltipListExpanded : ''}`}>
+              {(expanded ? tooltipItems : tooltipItems.slice(0, 5)).map((item, idx) => (
                 <div 
                   key={idx} 
                   className={`${styles.tooltipItem} ${item.warning ? styles.tooltipWarning : ''}`}
@@ -115,9 +117,13 @@ export default function StatCard({
                 </div>
               ))}
               {tooltipItems.length > 5 && (
-                <div className={styles.tooltipMore}>
-                  +{tooltipItems.length - 5} more...
-                </div>
+                <button
+                  type="button"
+                  className={styles.tooltipMore}
+                  onClick={(e) => { e.stopPropagation(); setExpanded(v => !v) }}
+                >
+                  {expanded ? 'Show less' : `Show ${tooltipItems.length - 5} more`}
+                </button>
               )}
             </div>
           ) : tooltipEmptyMessage ? (

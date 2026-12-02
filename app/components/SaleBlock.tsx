@@ -98,14 +98,14 @@ export default function SaleBlock({
   const temporalStatusLabel = getTemporalStatusLabel(temporalStatus)
   const temporalStatusColor = getTemporalStatusColor(temporalStatus)
 
-  // Workflow status colors (for stored status like planned, submitted, confirmed)
-  const workflowStatusColors: Record<string, string> = {
-    planned: '#94a3b8',
-    submitted: '#f59e0b',
-    confirmed: '#22c55e',
-    live: '#ef4444',
-    ended: '#6b7280'
-  }
+  // Submission state, from the Submitted?/Confirmed? checkboxes or the status field.
+  // Not shown once a sale has ended.
+  const submission = sale.is_confirmed || sale.status === 'confirmed'
+    ? { label: 'Approved', color: '#15803d' }
+    : sale.is_submitted || sale.status === 'submitted'
+      ? { label: 'Submitted', color: '#b45309' }
+      : { label: 'Drafted', color: '#64748b' }
+  const workflowBadge = temporalStatus === 'ended' ? undefined : submission
 
   const handleClick = (e: React.MouseEvent) => {
     // Only trigger if not dragging/resizing and click target is not a button or handle
@@ -289,6 +289,16 @@ export default function SaleBlock({
             {displayName} {discountText}
           </span>
           
+          {workflowBadge && (
+            <span
+              className={styles.statusBadge}
+              style={{ backgroundColor: workflowBadge.color }}
+              title="Set with Submitted? and Confirmed? on the sale"
+            >
+              {workflowBadge.label}
+            </span>
+          )}
+
           {/* Show computed temporal status (Upcoming/Live/Ended) based on dates */}
           <span
             className={styles.statusBadge}

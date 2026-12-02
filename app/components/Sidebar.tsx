@@ -210,7 +210,7 @@ export function Sidebar() {
             const matchPath = item.href.startsWith('/coverage') ? '/coverage' : item.href
             const isActive = matchPath === '/'
               ? pathname === '/'
-              : pathname.startsWith(matchPath)
+              : pathname === matchPath || pathname.startsWith(`${matchPath}/`)
 
             if (collapsed) {
               return (

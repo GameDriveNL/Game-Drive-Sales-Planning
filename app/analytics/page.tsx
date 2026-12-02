@@ -63,6 +63,8 @@ export default function AnalyticsPage() {
     const clientParam = searchParams.get('client')
     if (clientParam) setSelectedClient(clientParam)
   }, [searchParams])
+  // Games with wishlist rows for the current filters, including ones with no sales yet
+  const [wishlistGames, setWishlistGames] = useState<string[]>([])
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all')
   const [hoveredPieSlice, setHoveredPieSlice] = useState<number | null>(null)
@@ -241,6 +243,7 @@ export default function AnalyticsPage() {
               gifts: (r.gifts as number) || 0,
             }
           })
+          setWishlistGames(Array.from(new Set(rows.map(r => r.game))))
           // Filter by selected product (game name)
           if (selectedProduct && selectedProduct !== 'all') {
             rows = rows.filter(r => r.game === selectedProduct)
@@ -545,9 +548,13 @@ export default function AnalyticsPage() {
         const connectedPlatforms = selectedClient !== 'all' ? (clientPlatformMap[selectedClient] || []) : []
         const mergedPlatforms = Array.from(new Set([...dataPlatforms, ...connectedPlatforms]))
 
-        setProducts(uniqueProducts)
-        setRegions(uniqueRegions)
-        setPlatforms(mergedPlatforms)
+        // A filtered result only contains the selection, so it adds to the lists instead of
+        // replacing them. Otherwise there is no way to jump from one product to another.
+        const isFiltered = selectedProduct !== 'all' || selectedRegion !== 'all' || selectedPlatform !== 'all'
+        const merge = (next: string[]) => (prev: string[]) => isFiltered ? Array.from(new Set([...prev, ...next])) : next
+        setProducts(merge(uniqueProducts))
+        setRegions(merge(uniqueRegions))
+        setPlatforms(merge(mergedPlatforms))
       } else {
         // Even with no data, show connected platforms for this client
         const connectedPlatforms = selectedClient !== 'all' ? (clientPlatformMap[selectedClient] || []) : []
@@ -3038,7 +3045,7 @@ export default function AnalyticsPage() {
             ) : (
               <>
                 <Link
-                  href="/analytics/wishlists"
+                  href={selectedClient !== 'all' ? `/analytics/wishlists?client=${selectedClient}` : '/analytics/wishlists'}
                   className={styles.editButton}
                   style={{ textDecoration: 'none' }}
                   title="Track wishlists, bundles, and demo-to-wishlist conversion"
@@ -3097,7 +3104,12 @@ export default function AnalyticsPage() {
 
           <div className={styles.filterGroup}>
             <label className={styles.filterLabel}>Client</label>
-            <select className={styles.filterSelect} value={selectedClient} onChange={(e) => setSelectedClient(e.target.value)}>
+            <select className={styles.filterSelect} value={selectedClient} onChange={(e) => {
+              setSelectedClient(e.target.value)
+              setSelectedProduct('all')
+              setProducts([])
+              setRegions([])
+            }}>
               {clients.map(client => (<option key={client.id} value={client.id}>{client.name}</option>))}
             </select>
           </div>
@@ -3116,6 +3128,13 @@ export default function AnalyticsPage() {
                 .map(r => (
                   <option key={`nosales-${r.product_name}`} value={r.product_name}>
                     {r.product_name} — no sales
+                  </option>
+                ))}
+              {products.length === 0 && wishlistGames
+                .filter(name => !noSalesProducts.some(r => r.product_name === name))
+                .map(name => (
+                  <option key={`wishlist-${name}`} value={name}>
+                    {name} — wishlists only
                   </option>
                 ))}
             </select>
@@ -3281,6 +3300,20 @@ export default function AnalyticsPage() {
                 </p>
                 <p className={styles.emptyDescription} style={{ fontSize: '12px', opacity: 0.7 }}>Details: {loadError}</p>
                 <button className={styles.emptyButton} onClick={fetchPerformanceData}>Try again</button>
+              </>
+            ) : wishlistGames.length > 0 ? (
+              <>
+                <h3 className={styles.emptyTitle}>No sales in this view yet</h3>
+                <p className={styles.emptyDescription}>
+                  There is wishlist data for {wishlistGames.join(', ')}. Sales figures appear here once a game is on sale.
+                </p>
+                <Link
+                  href={`/analytics/wishlists?client=${selectedClient}`}
+                  className={styles.emptyButton}
+                  style={{ textDecoration: 'none' }}
+                >
+                  View wishlists
+                </Link>
               </>
             ) : (
               <>

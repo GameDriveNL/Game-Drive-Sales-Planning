@@ -40,6 +40,7 @@ interface WishlistSummary {
   total_rows: number
   total_additions: number
   total_deletions: number
+  total_is_calculated?: boolean
   total_purchases: number
 }
 
@@ -291,6 +292,12 @@ export default function WishlistsPage() {
   const [addBlNetUnits, setAddBlNetUnits] = useState('')
   const [addBlGrossRev, setAddBlGrossRev] = useState('')
   const [addBlNetRev, setAddBlNetRev] = useState('')
+
+  // Preselect the client when arriving from Analytics
+  useEffect(() => {
+    const clientParam = new URLSearchParams(window.location.search).get('client')
+    if (clientParam) setSelectedClient(clientParam)
+  }, [])
 
   // Load clients and games
   useEffect(() => {
@@ -782,7 +789,7 @@ export default function WishlistsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '12px', marginBottom: '16px' }}>
                       <div style={statCard}>
                         <div style={{ fontSize: '22px', fontWeight: 700, color: '#1e293b' }}>{formatNumber(wishlistSummary.total_wishlists)}</div>
-                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>Current Total</div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>{wishlistSummary.total_is_calculated ? 'Outstanding (calculated)' : 'Current Total'}</div>
                       </div>
                       <div style={statCard}>
                         <div style={{ fontSize: '22px', fontWeight: 700, color: '#16a34a' }}>+{formatNumber(wishlistSummary.total_additions)}</div>

@@ -446,9 +446,9 @@ export default function EditSaleModal({
                 value={status}
                 onChange={e => setStatus(e.target.value as SaleStatus)}
               >
-                <option value="planned">Planned</option>
+                <option value="planned">Drafted</option>
                 <option value="submitted">Submitted</option>
-                <option value="confirmed">Confirmed</option>
+                <option value="confirmed">Approved</option>
                 <option value="live">Live</option>
                 <option value="ended">Ended</option>
               </select>
