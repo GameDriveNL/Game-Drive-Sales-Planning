@@ -5,8 +5,8 @@
  * coverage dashboard. Returns per-scanner status + recent error rate +
  * insertion velocity. Drives the collapsible "Scanner Health" section.
  *
- * Public (no auth). Returns only aggregate counts — no secrets, no
- * coverage_item details.
+ * Returns only aggregate counts. The result is cached for CACHE_MS because
+ * building it takes about 20 queries on coverage_items.
  */
 
 import { NextResponse } from 'next/server'
@@ -39,9 +39,24 @@ const SCANNERS: Array<{ flag: string; scanner: string; schedule: string; idleHrs
 
 const CREATOR_GRAPH_FLAG = 'creator_graph_expand'
 
+const CACHE_MS = 5 * 60 * 1000
+let cached: { at: number; body: Promise<unknown> } | null = null
+
 export async function GET() {
+  if (!cached || Date.now() - cached.at > CACHE_MS) {
+    const entry = { at: Date.now(), body: buildSnapshot() }
+    cached = entry
+    // Do not keep a failed build around
+    entry.body.catch(() => { if (cached === entry) cached = null })
+  }
+  return NextResponse.json(await cached.body)
+}
+
+async function buildSnapshot() {
   const supabase = getServerSupabase()
   const now = new Date()
+  // Bounds the "last item" lookups so they never walk the whole table
+  const since30d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString()
   const since24 = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()
   const since1 = new Date(now.getTime() - 60 * 60 * 1000).toISOString()
 
@@ -69,6 +84,7 @@ export async function GET() {
         .eq('scanner', def.scanner),
       supabase.from('coverage_items')
         .select('discovered_at')
+        .gte('discovered_at', since30d)
         .filter(`source_metadata->>${def.flag}`, 'eq', 'true')
         .order('discovered_at', { ascending: false })
         .limit(1),
@@ -102,7 +118,7 @@ export async function GET() {
       status = 'idle'
       reason = lastDiscoveredAt
         ? `no new items for ${hoursSinceLast.toFixed(0)}h`
-        : 'no items yet (scanner runs less often)'
+        : 'no items in the last 30 days'
     }
     else if ((errors_24h ?? 0) >= errorThresholdCritical) {
       status = 'critical'
@@ -140,6 +156,7 @@ export async function GET() {
       .eq('scanner', 'creator-graph-expand'),
     supabase.from('coverage_items')
       .select('discovered_at')
+      .gte('discovered_at', since30d)
       .filter('source_metadata->>discovery', 'eq', CREATOR_GRAPH_FLAG)
       .order('discovered_at', { ascending: false })
       .limit(1),
@@ -156,7 +173,7 @@ export async function GET() {
     errors_1h: 0,
     error_rate_24h: 0,
     status: cgIdle ? 'idle' : 'healthy',
-    status_reason: cgIdle ? `last fired ${cgHours.toFixed(0)}h ago` : `${cgItems24 ?? 0} cross-platform handles added 24h`,
+    status_reason: cgIdle ? (cgLastIso ? `last fired ${cgHours.toFixed(0)}h ago` : 'nothing in the last 30 days') : `${cgItems24 ?? 0} cross-platform handles added 24h`,
   })
 
   // Pending review queue depth
@@ -176,7 +193,7 @@ export async function GET() {
   const anyIdle = out.some(s => s.status === 'idle')
   const overall: 'healthy' | 'warn' | 'critical' = anyCritical ? 'critical' : (anyWarn || anyIdle) ? 'warn' : 'healthy'
 
-  return NextResponse.json({
+  return {
     overall,
     generated_at: now.toISOString(),
     scanners: out,
@@ -184,5 +201,5 @@ export async function GET() {
       pending_review_total: pendingTotal ?? 0,
       auto_approved_24h: autoApproved24 ?? 0,
     },
-  })
+  }
 }

@@ -34,6 +34,7 @@ import { detectOutletCountry } from '@/lib/outlet-country'
 import { scoreConfidence } from '@/lib/coverage-confidence'
 import { recordScannerError } from '@/lib/scanner-errors'
 import { detectNoise } from '@/lib/noise-detector'
+import { findExistingUrls } from '@/lib/existing-urls'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -189,18 +190,8 @@ export async function GET(request: NextRequest) {
   const rotated = [...allChannelIds.slice(offset), ...allChannelIds.slice(0, offset)]
   const toPoll = rotated.slice(0, CHANNELS_PER_RUN)
 
-  // Existing YouTube watch URLs per game for dedup
-  const { data: existing } = await supabase
-    .from('coverage_items')
-    .select('url, game_id')
-    .eq('source_type', 'youtube')
-    .in('game_id', games.map(g => g.id))
-    .limit(50000)
-  const existingByGame = new Map<string, Set<string>>()
-  for (const r of (existing || []) as Array<{ url: string; game_id: string }>) {
-    if (!existingByGame.has(r.game_id)) existingByGame.set(r.game_id, new Set())
-    existingByGame.get(r.game_id)!.add(r.url)
-  }
+  // URLs already stored or inserted during this run
+  const knownUrls = new Set<string>()
 
   // Outlet cache
   const outletCache = new Map<string, string | null>()
@@ -238,6 +229,17 @@ export async function GET(request: NextRequest) {
       return { cid, entries: parseRssEntries(xml) }
     }))
 
+    try {
+      const stored = await findExistingUrls(
+        supabase,
+        results.flatMap(r => r.entries.map(e => `https://www.youtube.com/watch?v=${e.videoId}`)),
+      )
+      stored.forEach(u => knownUrls.add(u))
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err))
+      continue  // these channels come round again on the next rotation
+    }
+
     for (const { cid, entries } of results) {
       if (entries.length === 0) { rssEmpty++; continue }
       const meta = channels.get(cid)
@@ -253,9 +255,7 @@ export async function GET(request: NextRequest) {
           matched++
           channelMatched = true
           const watchUrl = `https://www.youtube.com/watch?v=${entry.videoId}`
-          const existingSet = existingByGame.get(gameId) ?? new Set<string>()
-          if (existingSet.has(watchUrl)) continue
-          existingSet.add(watchUrl)
+          if (knownUrls.has(watchUrl)) continue
           const game = games.find(g => g.id === gameId)!
           // Score confidence + auto-approve high-confidence matches. Cuts
           // human review load by ~70% based on the keyword distribution we
@@ -267,6 +267,7 @@ export async function GET(request: NextRequest) {
             aliasKeywords: keywordsByGame.get(gameId) ?? [],
           })
           if (conf.tier === 'NOISE') continue  // don't waste DB space
+          knownUrls.add(watchUrl)
           // Classify item-level noise patterns (fan crossover, sequel
           // speculation, music remix, etc.) — stored as a tag array on
           // the row so the report UI can filter them in/out. NEVER auto-

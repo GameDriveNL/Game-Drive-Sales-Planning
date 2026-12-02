@@ -29,6 +29,7 @@ import { verifyCronAuth } from '@/lib/cron-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { resolveGameId as resolveTwitchGameId } from '@/lib/twitch-gql'
 import { detectNoise } from '@/lib/noise-detector'
+import { findExistingUrls } from '@/lib/existing-urls'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -97,20 +98,6 @@ export async function GET(request: NextRequest) {
   const gameIdToTwitchId = new Map<string, string>()
   for (const row of (srcRows || []) as Array<{ game_id: string; config: { twitch_game_id?: string } }>) {
     if (row.config?.twitch_game_id) gameIdToTwitchId.set(row.game_id, row.config.twitch_game_id)
-  }
-
-  // Existing twitch.tv/<login> URLs per game for dedup. One round-trip rather
-  // than per-broadcaster lookup.
-  const { data: existing } = await supabase
-    .from('coverage_items')
-    .select('url, game_id')
-    .like('url', '%twitch.tv/%')
-    .in('game_id', games.map(g => g.id))
-    .limit(50000)
-  const existingByGame = new Map<string, Set<string>>()
-  for (const r of (existing || []) as Array<{ url: string; game_id: string }>) {
-    if (!existingByGame.has(r.game_id)) existingByGame.set(r.game_id, new Set())
-    existingByGame.get(r.game_id)!.add(r.url)
   }
 
   const token = await getAppToken(cid, cs)
@@ -208,7 +195,10 @@ export async function GET(request: NextRequest) {
       }
       const j = await r.json() as { data?: HelixStream[] }
       const live = j.data || []
-      const existingSet = existingByGame.get(game.id) ?? new Set<string>()
+      const existingSet = await findExistingUrls(
+        supabase,
+        live.map(s => `https://www.twitch.tv/${s.user_login}`),
+      )
       let inserted = 0
 
       for (const s of live) {

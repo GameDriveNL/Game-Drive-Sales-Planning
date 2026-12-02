@@ -3,7 +3,7 @@
 /**
  * Collapsible "Scanner Health" panel for the coverage dashboard.
  *
- * Polls /api/coverage-health/scanner-health every 60s. Default collapsed.
+ * Refreshes every 5 minutes while the tab is visible. Default collapsed.
  * Shows green/yellow/red dot per scanner + a one-line summary. When
  * expanded, shows per-scanner item rate, error rate, and last-fired
  * heuristic.
@@ -61,7 +61,9 @@ export default function ScannerHealthPanel() {
       }
     }
     load()
-    const id = setInterval(load, 60_000)
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, 5 * 60_000)
     return () => { cancelled = true; clearInterval(id) }
   }, [])
 
