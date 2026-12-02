@@ -2535,7 +2535,10 @@ export default function AnalyticsPage() {
 
     const saleAvgRev = saleData.days > 0 ? saleData.revenue / saleData.days : 0
     const regularAvgRev = regularData.days > 0 ? regularData.revenue / regularData.days : 0
-    const uplift = regularAvgRev > 0 ? ((saleAvgRev - regularAvgRev) / regularAvgRev) * 100 : 0
+    // Without both sale days and regular price days there is nothing to compare;
+    // showing a number would read as sales collapsing (-100%) or not moving (0%)
+    const uplift = saleData.days > 0 && regularAvgRev > 0 ? ((saleAvgRev - regularAvgRev) / regularAvgRev) * 100 : null
+    const upliftColor = uplift === null ? '#64748b' : uplift >= 0 ? '#16a34a' : '#dc2626'
 
     // Sale periods available for comparison picker
     const salePeriods = periodData.filter(p => p.isSale)
@@ -2640,7 +2643,7 @@ export default function AnalyticsPage() {
                 {comparisonPeriods.map((p, i) => {
                   const color = PALETTE[salePeriods.indexOf(p) % PALETTE.length]
                   const pct = maxAvgRev > 0 ? (p.avgDailyRevenue / maxAvgRev) * 100 : 0
-                  const upliftVsReg = regularAvgRev > 0 ? ((p.avgDailyRevenue - regularAvgRev) / regularAvgRev) * 100 : 0
+                  const upliftVsReg = regularAvgRev > 0 ? ((p.avgDailyRevenue - regularAvgRev) / regularAvgRev) * 100 : null
                   return (
                     <div key={p.startDate} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <div style={{ width: '130px', fontSize: '11px', color, fontWeight: 600, textAlign: 'right', flexShrink: 0 }}>
@@ -2663,10 +2666,10 @@ export default function AnalyticsPage() {
                         width: '54px',
                         fontSize: '11px',
                         fontWeight: 700,
-                        color: upliftVsReg >= 0 ? '#16a34a' : '#dc2626',
+                        color: upliftVsReg === null ? '#64748b' : upliftVsReg >= 0 ? '#16a34a' : '#dc2626',
                         flexShrink: 0,
                       }}>
-                        {upliftVsReg >= 0 ? '+' : ''}{upliftVsReg.toFixed(0)}%
+                        {upliftVsReg === null ? 'n/a' : `${upliftVsReg >= 0 ? '+' : ''}${upliftVsReg.toFixed(0)}%`}
                       </div>
                     </div>
                   )
@@ -2718,13 +2721,13 @@ export default function AnalyticsPage() {
               </div>
 
               {/* Uplift Card */}
-              <div style={{ padding: '16px', backgroundColor: uplift >= 0 ? '#f0fdf4' : '#fef2f2', borderRadius: '8px', border: `1px solid ${uplift >= 0 ? '#bbf7d0' : '#fecaca'}` }}>
+              <div style={{ padding: '16px', backgroundColor: uplift === null ? '#f8fafc' : uplift >= 0 ? '#f0fdf4' : '#fef2f2', borderRadius: '8px', border: `1px solid ${uplift === null ? '#e2e8f0' : uplift >= 0 ? '#bbf7d0' : '#fecaca'}` }}>
                 <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px', fontWeight: '500' }}>Sale Uplift</div>
-                <div style={{ fontSize: '32px', fontWeight: '700', color: uplift >= 0 ? '#16a34a' : '#dc2626', marginBottom: '4px' }}>
-                  {uplift >= 0 ? '+' : ''}{uplift.toFixed(0)}%
+                <div style={{ fontSize: '32px', fontWeight: '700', color: upliftColor, marginBottom: '4px' }}>
+                  {uplift === null ? 'n/a' : `${uplift >= 0 ? '+' : ''}${uplift.toFixed(0)}%`}
                 </div>
                 <div style={{ fontSize: '11px', color: '#64748b' }}>
-                  vs regular pricing
+                  {uplift !== null ? 'vs regular pricing' : saleData.days === 0 ? 'No sale days in this period' : 'No regular price sales to compare with'}
                 </div>
               </div>
             </div>
