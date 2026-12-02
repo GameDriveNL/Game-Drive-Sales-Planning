@@ -289,16 +289,6 @@ export default function SaleBlock({
             {displayName} {discountText}
           </span>
           
-          {workflowBadge && (
-            <span
-              className={styles.statusBadge}
-              style={{ backgroundColor: workflowBadge.color }}
-              title="Set with Submitted? and Confirmed? on the sale"
-            >
-              {workflowBadge.label}
-            </span>
-          )}
-
           {/* Show computed temporal status (Upcoming/Live/Ended) based on dates */}
           <span
             className={styles.statusBadge}
@@ -307,6 +297,18 @@ export default function SaleBlock({
           >
             {temporalStatusLabel}
           </span>
+
+          {/* After the date badge, and shortened to one letter on short blocks,
+              so it never pushes Upcoming/Live out of view */}
+          {workflowBadge && (
+            <span
+              className={styles.statusBadge}
+              style={{ backgroundColor: workflowBadge.color }}
+              title={`${workflowBadge.label}. Set with Submitted? and Confirmed? on the sale`}
+            >
+              {displayWidth < 140 ? workflowBadge.label.charAt(0) : workflowBadge.label}
+            </span>
+          )}
         </div>
         
         <div className={styles.actions}>
