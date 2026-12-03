@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { serverSupabase as supabase } from '@/lib/supabase';
+import { refuseClaimedSteamApp } from '@/lib/api-auth';
 
 // POST: Create a new game+product from API data and confirm the mapping
 export async function POST(request: Request) {
@@ -40,6 +41,9 @@ export async function POST(request: Request) {
 
     // Create game if needed
     if (!gameId && game_name) {
+      const refused = await refuseClaimedSteamApp(steam_app_id || mapping.steam_app_id);
+      if (refused) return refused;
+
       const { data: newGame, error: gameError } = await supabase
         .from('games')
         .insert({

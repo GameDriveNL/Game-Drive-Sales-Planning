@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
+import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
 import styles from '../settings.module.css';
 import pmStyles from './product-matching.module.css';
 
@@ -57,6 +57,8 @@ interface Summary {
 }
 
 export default function ProductMatchingPage() {
+  // The signed in browser client: the plain anon client sends no session
+  const [supabase] = useState(() => createClientComponentClient());
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [selectedClient, setSelectedClient] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('pending');

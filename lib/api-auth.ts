@@ -138,6 +138,51 @@ export async function getAllowedClientIds(caller: Caller): Promise<string[] | nu
   return (data || []).map((r: { client_id: string }) => r.client_id)
 }
 
+/**
+ * For routes the middleware does not cover: refuses a client limited user who
+ * names a client that is not theirs. `caller` is null for the cron.
+ */
+export async function refuseOtherClient(
+  caller: Caller | null,
+  clientId: unknown
+): Promise<NextResponse | null> {
+  if (!caller) return null
+  const allowed = await getAllowedClientIds(caller)
+  if (!allowed || (typeof clientId === 'string' && allowed.includes(clientId))) return null
+  return forbidden()
+}
+
+/**
+ * A client limited user may not put another client's Steam app id on a game:
+ * synced Steam data follows that id.
+ */
+export async function refuseClaimedSteamApp(
+  appId: unknown,
+  gameId?: string
+): Promise<NextResponse | null> {
+  if (appId === undefined || appId === null || appId === '') return null
+  const caller = await getCaller()
+  if (!caller) return unauthorized()
+  const allowed = await getAllowedClientIds(caller)
+  if (!allowed) return null
+
+  const id = String(appId)
+  if (gameId) {
+    const { data: game } = await getServerSupabase().from('games').select('steam_app_id').eq('id', gameId).maybeSingle()
+    if (game && String(game.steam_app_id) === id) return null // unchanged
+  }
+  // Only the plain form, so the same app cannot be written two ways
+  if (!/^[1-9][0-9]*$/.test(id)) {
+    return NextResponse.json({ error: 'The Steam app id must be a number' }, { status: 400 })
+  }
+  const { data, error } = await getServerSupabase().from('games').select('client_id').eq('steam_app_id', id)
+  if (error) return NextResponse.json({ error: 'Could not check the Steam app id' }, { status: 503 })
+  if ((data || []).some((g: { client_id: string }) => !allowed.includes(g.client_id))) {
+    return NextResponse.json({ error: 'That Steam app id belongs to another client' }, { status: 403 })
+  }
+  return null
+}
+
 /** Headers for server to server calls into routes guarded by the cron secret. */
 export function cronAuthHeaders(): Record<string, string> {
   const secret = process.env.CRON_SECRET

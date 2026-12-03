@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { cronAuthHeaders, requireUser, getAllowedClientIds } from '@/lib/api-auth'
+import { cronAuthHeaders, requireUser, getAllowedClientIds, refuseClaimedSteamApp } from '@/lib/api-auth'
 import { serverSupabase as supabase } from '@/lib/supabase'
 import { autoEnrollGameInScrapers } from '@/lib/auto-enroll'
 
@@ -46,6 +46,9 @@ export async function POST(request: Request) {
         { status: 400 }
       )
     }
+
+    const claimed = await refuseClaimedSteamApp(steam_app_id)
+    if (claimed) return claimed
 
     const { data, error } = await supabase
       .from('games')
@@ -108,6 +111,8 @@ export async function PUT(request: Request) {
     if (!id) {
       return NextResponse.json({ error: 'Game id is required' }, { status: 400 })
     }
+    const refused = await refuseClaimedSteamApp(updates.steam_app_id, id)
+    if (refused) return refused
 
     // If the caller is setting store_page_live_date, treat it as a manual override
     // unless they explicitly passed a source (e.g. the cron sync writing 'auto').

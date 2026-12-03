@@ -91,6 +91,7 @@ export async function runWishlistSync(
       .from('games')
       .select('id, name, steam_app_id')
       .eq('id', game_id)
+      .eq('client_id', client_id)
       .not('steam_app_id', 'is', null)
       .single()
 

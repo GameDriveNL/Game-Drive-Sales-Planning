@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { classifyCoverageType } from '@/lib/coverage-utils'
+import { quotedContains } from '@/lib/postgrest'
 
 function getSupabase() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -58,10 +59,10 @@ export async function GET(request: NextRequest) {
     if (gameId) {
       // Also catch items scraped via keyword that weren't linked to a game_id —
       // fetch the game name and match on title as a fallback
-      const { data: gameRow } = await supabase.from('games').select('name').eq('id', gameId).single()
-      if (gameRow?.name) {
-        const escapedName = gameRow.name.replace(/[%_]/g, '\\$&')
-        query = query.or(`game_id.eq.${gameId},and(game_id.is.null,title.ilike.%${escapedName}%)`)
+      const { data: gameRow } = await supabase.from('games').select('name, client_id').eq('id', gameId).single()
+      if (gameRow?.name && gameRow.client_id) {
+        // Never another client's items, even when their title mentions this game
+        query = query.or(`game_id.eq.${gameId},and(game_id.is.null,or(client_id.is.null,client_id.eq.${gameRow.client_id}),title.ilike.${quotedContains(gameRow.name)})`)
       } else {
         query = query.eq('game_id', gameId)
       }

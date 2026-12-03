@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
+import { quotedContains } from '@/lib/postgrest'
 
 function getSupabase() {
   return getServerSupabase()
@@ -60,7 +61,8 @@ export async function GET(
       // Also include items with null game_id whose title contains the game name —
       // these are auto-discovered items that got ingested via keyword scan before
       // the game_id linkage was corrected
-      .or(`game_id.eq.${game.id},and(game_id.is.null,title.ilike.%${game.name.replace(/[%_]/g, '\\$&')}%)`)
+      // Never another client's items, even when their title mentions this game
+      .or(`game_id.eq.${game.id},and(game_id.is.null,or(client_id.is.null,client_id.eq.${game.client_id}),title.ilike.${quotedContains(game.name)})`)
       .in('approval_status', ['auto_approved', 'manually_approved'])
       .order('publish_date', { ascending: false })
 

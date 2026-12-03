@@ -2,6 +2,16 @@ import { NextResponse } from 'next/server';
 import { serverSupabase as supabase } from '@/lib/supabase';
 import { requireUser, getAllowedClientIds } from '@/lib/api-auth';
 
+// What a client restricted account may change on its own client
+const RESTRICTED_EDITABLE = ['name', 'email', 'contact_person', 'steam_partner_id', 'sales_planning_enabled', 'pr_tracking_enabled'];
+
+// The raw Steam key lives in steam_api_keys (masked there); never send the
+// legacy clients.steam_api_key column to the browser.
+function withoutLegacyKey(row: unknown) {
+  const { steam_api_key: _legacyKey, ...rest } = row as Record<string, unknown>;
+  return rest;
+}
+
 // GET - Fetch all clients (with optional nested games/products)
 export async function GET(request: Request) {
   const caller = await requireUser();
@@ -31,13 +41,7 @@ export async function GET(request: Request) {
 
     if (error) throw error;
 
-    // The raw Steam key lives in steam_api_keys (masked there); never send the
-    // legacy clients.steam_api_key column to the browser.
-    const rows = (data || []).map((row: unknown) => {
-      const { steam_api_key: _legacyKey, ...rest } = row as Record<string, unknown>;
-      return rest;
-    });
-    return NextResponse.json(rows);
+    return NextResponse.json((data || []).map(withoutLegacyKey));
   } catch (error) {
     console.error('Error fetching clients:', error);
     return NextResponse.json(
@@ -75,7 +79,7 @@ export async function POST(request: Request) {
 
     if (error) throw error;
 
-    return NextResponse.json(data);
+    return NextResponse.json(withoutLegacyKey(data));
   } catch (error) {
     console.error('Error creating client:', error);
     return NextResponse.json(
@@ -87,6 +91,10 @@ export async function POST(request: Request) {
 
 // PUT - Update a client
 export async function PUT(request: Request) {
+  const caller = await requireUser();
+  if (caller instanceof NextResponse) return caller;
+  const allowed = await getAllowedClientIds(caller);
+
   try {
     const body = await request.json();
     const { id, ...updates } = body;
@@ -100,6 +108,22 @@ export async function PUT(request: Request) {
       updates.steam_partner_id = v === null || v === undefined || String(v).trim() === '' ? null : String(v).trim();
     }
 
+    if (allowed) {
+      if (!allowed.includes(String(id))) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      if (Object.keys(updates).some(key => !RESTRICTED_EDITABLE.includes(key))) {
+        return NextResponse.json({ error: 'You cannot change those client fields' }, { status: 403 });
+      }
+      // The partner id decides whose Steam data lands here
+      if ('steam_partner_id' in updates) {
+        const { data: current } = await supabase.from('clients').select('steam_partner_id').eq('id', id).single();
+        if (!current || (current.steam_partner_id || null) !== updates.steam_partner_id) {
+          return NextResponse.json({ error: 'Only an account with access to all clients can change the Steam partner id' }, { status: 403 });
+        }
+      }
+    }
+
     const { data, error } = await supabase
       .from('clients')
       .update(updates)
@@ -109,7 +133,7 @@ export async function PUT(request: Request) {
 
     if (error) throw error;
 
-    return NextResponse.json(data);
+    return NextResponse.json(withoutLegacyKey(data));
   } catch (error) {
     console.error('Error updating client:', error);
     return NextResponse.json({ error: 'Failed to update client' }, { status: 500 });

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { requireCronOrUser } from '@/lib/api-auth'
+import { requireCronOrUser, getAllowedClientIds } from '@/lib/api-auth'
+import { hasAccess } from '@/lib/auth'
 import { getServerSupabase } from '@/lib/supabase'
 import { tavily } from '@tavily/core'
 import { inferTerritory } from '@/lib/territory'
@@ -87,9 +88,15 @@ function generateBackfillQueries(gameName: string, extraKeywords: string[]): str
 
 export async function POST(request: Request) {
   // Spends Tavily credit. Allowed for the cron secret (server to server call
-  // when a game is created) or a signed in user, never anonymously.
-  const denied = await requireCronOrUser(request)
-  if (denied instanceof NextResponse) return denied
+  // when a game is created) or someone who may edit coverage or clients. The
+  // middleware lets this route through, so every check happens here.
+  const caller = await requireCronOrUser(request)
+  if (caller instanceof NextResponse) return caller
+  if (caller &&
+      !hasAccess(caller.profile, caller.permissions, 'pr_coverage', 'edit') &&
+      !hasAccess(caller.profile, caller.permissions, 'client_management', 'edit')) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
 
   const startTime = Date.now()
   const supabase = getServerSupabase()
@@ -97,13 +104,22 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
     const gameId = body.game_id as string | undefined
-    const maxQueries = Math.min(body.max_queries || 20, 30) // cap at 30 queries
+    // 1 to 30: a negative number would slip past an upper limit alone
+    const maxQueries = Math.min(Math.max(Math.floor(Number(body.max_queries) || 20), 1), 30)
     const dryRun = body.dry_run as boolean | undefined
     const dateFrom = body.date_from as string | undefined
     const dateTo = body.date_to as string | undefined
 
     if (!gameId) {
       return NextResponse.json({ error: 'game_id is required' }, { status: 400 })
+    }
+
+    const allowed = caller ? await getAllowedClientIds(caller) : null
+    if (allowed) {
+      const { data: owner } = await supabase.from('games').select('client_id').eq('id', gameId).single()
+      if (!owner?.client_id || !allowed.includes(owner.client_id)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
     }
 
     // Get Tavily API key

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { runWishlistSync, resolveAgencyApiKey } from '@/lib/steam-wishlist-sync'
-import { requireCronOrFeature } from '@/lib/api-auth'
+import { requireCronOrFeature, refuseOtherClient } from '@/lib/api-auth'
 
 const STEAM_PARTNER_API = 'https://partner.steam-api.com'
 
@@ -11,8 +11,8 @@ export async function POST(request: NextRequest) {
   // This path sits under /api/cron, which the middleware lets through without
   // a session, so the route checks for itself: the cron secret or a user who
   // can edit Analytics.
-  const denied = await requireCronOrFeature(request, 'analytics', 'edit')
-  if (denied instanceof NextResponse) return denied
+  const caller = await requireCronOrFeature(request, 'analytics', 'edit')
+  if (caller instanceof NextResponse) return caller
 
   const supabase = getServerSupabase()
 
@@ -23,6 +23,8 @@ export async function POST(request: NextRequest) {
     if (!client_id) {
       return NextResponse.json({ error: 'client_id is required' }, { status: 400 })
     }
+    const refused = await refuseOtherClient(caller, client_id)
+    if (refused) return refused
 
     const result = await runWishlistSync(supabase, { client_id, game_id, date_from, date_to })
     return NextResponse.json(result.body, { status: result.status })
@@ -35,8 +37,8 @@ export async function POST(request: NextRequest) {
 
 // GET — Test if wishlist API is accessible for a client
 export async function GET(request: NextRequest) {
-  const denied = await requireCronOrFeature(request, 'analytics', 'view')
-  if (denied instanceof NextResponse) return denied
+  const caller = await requireCronOrFeature(request, 'analytics', 'view')
+  if (caller instanceof NextResponse) return caller
 
   const supabase = getServerSupabase()
   const { searchParams } = new URL(request.url)
@@ -45,6 +47,8 @@ export async function GET(request: NextRequest) {
   if (!clientId) {
     return NextResponse.json({ error: 'client_id required' }, { status: 400 })
   }
+  const refused = await refuseOtherClient(caller, clientId)
+  if (refused) return refused
 
   try {
     const { data: keyData } = await supabase

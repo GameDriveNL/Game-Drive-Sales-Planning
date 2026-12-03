@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { hasAccess, type UserPermission, type UserProfile } from '@/lib/auth'
 import { findPolicy, type PolicyFeature } from '@/lib/access-policy'
+import { checkClientRequest } from '@/lib/access-rules'
 
 interface AccessContext {
   profile: Pick<UserProfile, 'role' | 'is_active' | 'all_clients'> | null
@@ -18,11 +19,7 @@ interface AccessContext {
 }
 
 const CONTEXT_TTL_MS = 60_000
-const GAME_TTL_MS = 5 * 60_000
 const contextCache = new Map<string, { at: number; value: AccessContext }>()
-const gameClientCache = new Map<string, { at: number; clientId: string | null }>()
-
-const MAX_BODY_BYTES = 1_000_000
 
 async function rest<T>(path: string): Promise<T> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -57,18 +54,6 @@ async function loadContext(userId: string): Promise<AccessContext> {
   return value
 }
 
-async function clientIdForGame(gameId: string): Promise<string | null> {
-  const hit = gameClientCache.get(gameId)
-  if (hit && Date.now() - hit.at < GAME_TTL_MS) return hit.clientId
-  const rows = await rest<{ client_id: string }[]>(
-    `games?id=eq.${encodeURIComponent(gameId)}&select=client_id`
-  )
-  const clientId = rows[0]?.client_id ?? null
-  if (gameClientCache.size > 2000) gameClientCache.clear()
-  gameClientCache.set(gameId, { at: Date.now(), clientId })
-  return clientId
-}
-
 const deny = (status: number, error: string, code: string) =>
   NextResponse.json({ error, code }, { status })
 
@@ -81,17 +66,6 @@ function featureAllowed(
   if (feature === 'superadmin') return ctx.profile.role === 'superadmin'
   if (feature === 'any') return true
   return hasAccess(ctx.profile as UserProfile, ctx.permissions, feature, level)
-}
-
-function collectIds(source: unknown, clients: Set<string>, games: Set<string>) {
-  if (!source || typeof source !== 'object') return
-  const obj = source as Record<string, unknown>
-  const add = (set: Set<string>, v: unknown) => {
-    if (typeof v === 'string' && v) set.add(v)
-    else if (Array.isArray(v)) v.forEach((x) => typeof x === 'string' && x && set.add(x))
-  }
-  for (const k of ['client_id', 'clientId', 'client_ids']) add(clients, obj[k])
-  for (const k of ['game_id', 'gameId', 'game_ids']) add(games, obj[k])
 }
 
 /**
@@ -142,45 +116,13 @@ export async function enforceApiAccess(
   }
   if (scope === 'filtered' && (method === 'GET' || method === 'HEAD')) return null
 
-  // scope is `client` (or `filtered` with a write): the request must name
-  // clients or games the user may access.
-  const clientIds = new Set<string>()
-  const gameIds = new Set<string>()
-  collectIds(Object.fromEntries(req.nextUrl.searchParams), clientIds, gameIds)
-
-  if (method !== 'GET' && method !== 'HEAD') {
-    const type = req.headers.get('content-type') || ''
-    const length = Number(req.headers.get('content-length') || 0)
-    if (type.includes('application/json')) {
-      if (length > MAX_BODY_BYTES) {
-        return deny(413, 'Request too large to check', 'too_large')
-      }
-      try {
-        collectIds(await req.clone().json(), clientIds, gameIds)
-      } catch {
-        // No readable body: only the query string names ids
-      }
-    }
-  }
-
+  // scope is `client` (or `filtered` with a write): the rule for this route
+  // says what the request must name, and every record it names is traced
   try {
-    for (const gameId of Array.from(gameIds)) {
-      const clientId = await clientIdForGame(gameId)
-      if (!clientId) return deny(404, 'Game not found', 'not_found')
-      clientIds.add(clientId)
-    }
+    const verdict = await checkClientRequest(req, req.nextUrl.pathname, ctx.clientIds, rest)
+    return verdict.ok ? null : deny(verdict.status, verdict.error, verdict.code)
   } catch (err) {
-    console.error('[access] could not resolve game:', err)
+    console.error('[access] could not check client scope:', err)
     return deny(503, 'Access check unavailable', 'access_unavailable')
   }
-
-  if (clientIds.size === 0) {
-    return deny(403, 'A client_id or game_id you can access is required', 'client_required')
-  }
-  for (const id of Array.from(clientIds)) {
-    if (!ctx.clientIds.has(id)) {
-      return deny(403, 'You do not have access to this client', 'client_forbidden')
-    }
-  }
-  return null
 }

@@ -25,7 +25,7 @@
  *   passes: ('gql'|'helix'|'piped'|'tavily'|'tiktok')[] — subset to run
  *   force: boolean — bypass the self-lock
  *
- * Auth: NONE. Self-locks via service_settings.forced_historical_<gameId>_done.
+ * Auth: cron secret or superadmin. Self-locks via service_settings.forced_historical_<gameId>_done.
  *   The lock prevents double-billing on accidental retries. Clear the row
  *   to re-run, or pass force:true.
  *
@@ -34,7 +34,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
-import { requireCronOrUser } from '@/lib/api-auth'
+import { requireCronOrSuperAdmin } from '@/lib/api-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { inferTerritory } from '@/lib/territory'
 import {
@@ -99,8 +99,8 @@ function normalizeUrl(url: string): string {
 
 export async function POST(request: NextRequest) {
   // Spends YouTube, Tavily and Apify credit. Cron secret (game creation and
-  // the onboarding cron call this server to server) or a signed in user.
-  const denied = await requireCronOrUser(request)
+  // the onboarding cron call this server to server) or a superadmin.
+  const denied = await requireCronOrSuperAdmin(request)
   if (denied instanceof NextResponse) return denied
 
   const t0 = Date.now()

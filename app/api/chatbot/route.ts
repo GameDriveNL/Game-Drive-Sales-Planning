@@ -5,6 +5,7 @@ import { GoogleGenAI } from '@google/genai'
 import { getServerSupabase } from '@/lib/supabase'
 import { getGeminiConfig } from '@/lib/gemini-config'
 import { QUERY_PLANNER_PROMPT, buildAnswerPrompt } from '@/lib/chatbot-schema'
+import { checkQuerySpec, withoutSecrets } from '@/lib/chatbot-guard'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -191,6 +192,12 @@ USER QUESTION: ${message}`
 
       for (const spec of queryPlan.queries.slice(0, 5)) {
         try {
+          const refusal = checkQuerySpec(spec)
+          if (refusal) {
+            queryResults.push(`Query on ${spec.table}: ERROR — ${refusal}`)
+            continue
+          }
+
           let query = serviceSupabase
             .from(spec.table)
             .select(spec.select)
@@ -228,7 +235,7 @@ USER QUESTION: ${message}`
           if (error) {
             queryResults.push(`Query on ${spec.table}: ERROR — ${error.message}`)
           } else if (data && data.length > 0) {
-            let resultText = `Query on ${spec.table} (${data.length} rows):\n${JSON.stringify(data, null, 2)}`
+            let resultText = `Query on ${spec.table} (${data.length} rows):\n${JSON.stringify(withoutSecrets(data), null, 2)}`
             if (spec.group_note) {
               resultText += `\nAggregation note: ${spec.group_note}`
             }

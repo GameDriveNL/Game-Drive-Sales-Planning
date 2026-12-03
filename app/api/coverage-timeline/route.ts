@@ -44,6 +44,12 @@ export async function GET(request: NextRequest) {
       .select('id, name, start_date, end_date, client_id, game_id')
 
     if (clientId) campaignsQuery = campaignsQuery.eq('client_id', clientId)
+    else if (gameId) {
+      // Only the campaigns of the client that owns the game
+      const { data: game, error: gameError } = await supabase.from('games').select('client_id').eq('id', gameId).single()
+      if (gameError || !game?.client_id) throw new Error('Game not found')
+      campaignsQuery = campaignsQuery.eq('client_id', game.client_id)
+    }
 
     const [covResult, salesResult, campaignsResult] = await Promise.all([
       covQuery,

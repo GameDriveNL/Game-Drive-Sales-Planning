@@ -16,7 +16,7 @@ export type PolicyFeature = FeatureKey | 'any' | 'superadmin'
 /**
  * How client restrictions (user_clients) apply to users who do not have
  * all_clients:
- *  - client:       must name a client_id or game_id they may access
+ *  - client:       must satisfy the route's rule in lib/access-rules.ts
  *  - shared:       not client specific data, allowed
  *  - filtered:     the route filters its own list (reads); writes act as `client`
  *  - unrestricted: cross client data, denied to restricted users
@@ -64,7 +64,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'planning': p('sales_timeline', 'sales_timeline', 'client'),
   'sales/predict-batch': p('sales_timeline', 'sales_timeline', 'client', true),
   'sales/predict': p('sales_timeline', 'sales_timeline', 'client', true),
-  'sales/validate': p('sales_timeline', 'sales_timeline', 'shared', true),
+  'sales/validate': p('sales_timeline', 'sales_timeline', 'client', true),
   'dashboard': p('analytics', 'analytics', 'client'),
   'forecast': p('analytics', 'analytics', 'client'),
   'reports': p('analytics', 'analytics', 'client'),
@@ -105,7 +105,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'sullygnome-import': p('pr_coverage', 'pr_coverage', 'client'),
 
   // Open to every signed in user
-  'chatbot': p('any', 'any', 'shared', true),
+  'chatbot': p('any', 'any', 'unrestricted', true),
   'feedback': p('any', 'any', 'shared'),
   'social-caption': p('any', 'any', 'shared', true),
   'trend-watch': p('any', 'any', 'shared', true),

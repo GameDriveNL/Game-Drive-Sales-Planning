@@ -181,9 +181,12 @@ export async function learnPartnerIdsFromCatalog(
     .from('games')
     .select('client_id, steam_app_id')
     .in('steam_app_id', allAppIds)
-  const clientByAppId = new Map<string, string>()
+  const clientsByAppId = new Map<string, Set<string>>()
   for (const g of games || []) {
-    if (g.steam_app_id) clientByAppId.set(String(g.steam_app_id), g.client_id)
+    if (!g.steam_app_id) continue
+    const appId = String(g.steam_app_id)
+    if (!clientsByAppId.has(appId)) clientsByAppId.set(appId, new Set())
+    clientsByAppId.get(appId)!.add(g.client_id)
   }
 
   const mappedClientIds = new Set(map.values())
@@ -191,8 +194,7 @@ export async function learnPartnerIdsFromCatalog(
   for (const [partnerId, appIds] of Array.from(candidatesByPartner.entries())) {
     const matchedClients = new Set<string>()
     for (const appId of Array.from(appIds)) {
-      const clientId = clientByAppId.get(appId)
-      if (clientId) matchedClients.add(clientId)
+      clientsByAppId.get(appId)?.forEach(clientId => matchedClients.add(clientId))
     }
     if (matchedClients.size !== 1) continue // no catalog match, or the app id is ambiguous
     const clientId = Array.from(matchedClients)[0]
