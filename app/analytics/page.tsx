@@ -159,6 +159,8 @@ export default function AnalyticsPage() {
 
   // Fetch AI insights
   useEffect(() => {
+    let cancelled = false
+    setInsights([])
     const fetchInsights = async () => {
       const params = new URLSearchParams()
       if (selectedClient && selectedClient !== 'all') params.set('client_id', selectedClient)
@@ -166,11 +168,12 @@ export default function AnalyticsPage() {
         const res = await fetch(`/api/pr-insights?${params}`)
         if (res.ok) {
           const data = await res.json()
-          setInsights(data.insights || [])
+          if (!cancelled) setInsights(data.insights || [])
         }
       } catch { /* ignore */ }
     }
     fetchInsights()
+    return () => { cancelled = true }
   }, [selectedClient])
 
   const handleRefreshInsights = async () => {
@@ -209,6 +212,8 @@ export default function AnalyticsPage() {
 
   // Fetch wishlist & bundle data — respects all analytics filters
   useEffect(() => {
+    // A slow answer for an earlier client or filter is ignored
+    let cancelled = false
     const fetchWishlistData = async () => {
       try {
         // Build wishlist query with filters
@@ -233,6 +238,7 @@ export default function AnalyticsPage() {
         if (selectedClient && selectedClient !== 'all') blQuery = blQuery.eq('client_id', selectedClient)
 
         const [wlRes, blRes] = await Promise.all([wlQuery, blQuery])
+        if (cancelled) return
 
         if (wlRes.data) {
           let rows = [...wlRes.data].reverse().map(r => {
@@ -281,6 +287,7 @@ export default function AnalyticsPage() {
       }
     }
     fetchWishlistData()
+    return () => { cancelled = true }
   }, [supabase, selectedClient, selectedProduct, dateRange])
 
   // Fetch proposition breakdown for Proposition Comparison section.
@@ -288,13 +295,18 @@ export default function AnalyticsPage() {
   // doing them at once doubles the load on the database for large clients.
   useEffect(() => {
     if (selectedClient === 'all') {
+      lastPropositionKey.current = ''
       setPropositionRows([])
       setPropositionError(false)
       return
     }
-    if (isLoading) return
     const propKey = `${selectedClient}|${dateRange.start?.toISOString() || ''}|${dateRange.end?.toISOString() || ''}|${propositionRetry}`
     if (lastPropositionKey.current === propKey) return
+    // Never leave another client's or range's rows on screen while the new ones load
+    lastPropositionKey.current = ''
+    setPropositionRows([])
+    setPropositionError(false)
+    if (isLoading) return
     lastPropositionKey.current = propKey
     const fetchPropositions = async () => {
       const params = new URLSearchParams({
@@ -308,16 +320,18 @@ export default function AnalyticsPage() {
       if (dateRange.end) params.set('date_to', dateRange.end.toISOString().split('T')[0])
       try {
         const res = await fetch(`/api/reports/data-table?${params}`)
-        if (res.ok) {
-          const json = await res.json()
+        const json = res.ok ? await res.json() : null
+        // A slow answer for an earlier client or range is ignored
+        if (lastPropositionKey.current !== propKey) return
+        if (json) {
           setPropositionRows(json.rows || [])
           setPropositionError(false)
         } else {
-          // Never leave another client's or range's rows on screen
           setPropositionRows([])
           setPropositionError(true)
         }
       } catch {
+        if (lastPropositionKey.current !== propKey) return
         setPropositionRows([])
         setPropositionError(true)
       }
@@ -400,6 +414,8 @@ export default function AnalyticsPage() {
 
   // Fetch committed version for the selected client
   useEffect(() => {
+    let cancelled = false
+    setCommittedVersion(null)
     const fetchCommittedVersion = async () => {
       if (selectedClient === 'all') {
         setCommittedVersion(null)
@@ -462,14 +478,15 @@ export default function AnalyticsPage() {
           }
         }
 
-        setCommittedVersion(data || null)
+        if (!cancelled) setCommittedVersion(data || null)
       } catch (err) {
         console.error('Error fetching committed version:', err)
-        setCommittedVersion(null)
+        if (!cancelled) setCommittedVersion(null)
       }
     }
 
     fetchCommittedVersion()
+    return () => { cancelled = true }
   }, [supabase, selectedClient])
 
   // Fetch performance data
