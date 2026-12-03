@@ -88,13 +88,19 @@ export async function POST(request: Request) {
   if (linkData.user) {
     const userId = linkData.user.id
 
-    await serverSupabase
+    // An invite from a superadmin is what switches an account on
+    const { error: profileError } = await serverSupabase
       .from('user_profiles')
       .update({
         role: role || 'viewer',
         all_clients: allClients || false,
+        is_active: true,
       })
       .eq('id', userId)
+
+    if (profileError) {
+      return NextResponse.json({ error: profileError.message }, { status: 500 })
+    }
 
     // Set client assignments if provided (skip if all_clients is true)
     if (!allClients && clientIds && clientIds.length > 0) {
