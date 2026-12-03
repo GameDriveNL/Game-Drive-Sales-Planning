@@ -49,7 +49,12 @@ export async function GET() {
     // Do not keep a failed build around
     entry.body.catch(() => { if (cached === entry) cached = null })
   }
-  return NextResponse.json(await cached.body)
+  try {
+    return NextResponse.json(await cached.body)
+  } catch (err) {
+    console.error('scanner-health failed:', err)
+    return NextResponse.json({ error: 'Scanner health is unavailable right now' }, { status: 503 })
+  }
 }
 
 async function buildSnapshot() {
@@ -60,30 +65,31 @@ async function buildSnapshot() {
   const since24 = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()
   const since1 = new Date(now.getTime() - 60 * 60 * 1000).toISOString()
 
+  // Every query throws on failure: a timed out count must not be cached as zero
   // Per-scanner item counts via source_metadata flag
   const out: ScannerStat[] = []
   for (const def of SCANNERS) {
     const [{ count: items_24h }, { count: items_1h }] = await Promise.all([
       supabase.from('coverage_items')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true }).throwOnError()
         .gte('discovered_at', since24)
         .filter(`source_metadata->>${def.flag}`, 'eq', 'true'),
       supabase.from('coverage_items')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true }).throwOnError()
         .gte('discovered_at', since1)
         .filter(`source_metadata->>${def.flag}`, 'eq', 'true'),
     ])
     const [{ count: errors_24h }, { count: errors_1h }, { data: lastErr }] = await Promise.all([
       supabase.from('scanner_errors')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true }).throwOnError()
         .gte('created_at', since24)
         .eq('scanner', def.scanner),
       supabase.from('scanner_errors')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true }).throwOnError()
         .gte('created_at', since1)
         .eq('scanner', def.scanner),
       supabase.from('coverage_items')
-        .select('discovered_at')
+        .select('discovered_at').throwOnError()
         .gte('discovered_at', since30d)
         .filter(`source_metadata->>${def.flag}`, 'eq', 'true')
         .order('discovered_at', { ascending: false })
@@ -143,19 +149,19 @@ async function buildSnapshot() {
   // Creator-graph-expand reports the discovery field rather than a flag
   const [{ count: cgItems24 }, { count: cgItems1 }, { count: cgErr24 }, { data: cgLast }] = await Promise.all([
     supabase.from('coverage_items')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact', head: true }).throwOnError()
       .gte('discovered_at', since24)
       .filter('source_metadata->>discovery', 'eq', CREATOR_GRAPH_FLAG),
     supabase.from('coverage_items')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact', head: true }).throwOnError()
       .gte('discovered_at', since1)
       .filter('source_metadata->>discovery', 'eq', CREATOR_GRAPH_FLAG),
     supabase.from('scanner_errors')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact', head: true }).throwOnError()
       .gte('created_at', since24)
       .eq('scanner', 'creator-graph-expand'),
     supabase.from('coverage_items')
-      .select('discovered_at')
+      .select('discovered_at').throwOnError()
       .gte('discovered_at', since30d)
       .filter('source_metadata->>discovery', 'eq', CREATOR_GRAPH_FLAG)
       .order('discovered_at', { ascending: false })
@@ -179,11 +185,11 @@ async function buildSnapshot() {
   // Pending review queue depth
   const { count: pendingTotal } = await supabase
     .from('coverage_items')
-    .select('id', { count: 'exact', head: true })
+    .select('id', { count: 'exact', head: true }).throwOnError()
     .eq('approval_status', 'pending_review')
   const { count: autoApproved24 } = await supabase
     .from('coverage_items')
-    .select('id', { count: 'exact', head: true })
+    .select('id', { count: 'exact', head: true }).throwOnError()
     .eq('approval_status', 'auto_approved')
     .gte('discovered_at', since24)
 

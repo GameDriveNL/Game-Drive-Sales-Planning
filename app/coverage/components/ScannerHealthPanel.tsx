@@ -136,7 +136,7 @@ export default function ScannerHealthPanel() {
           <div style={{ marginTop: '12px', fontSize: '11px', color: '#94a3b8' }}>
             Updated {new Date(data.generated_at).toLocaleTimeString()} ·
             Auto-approved last 24h: {data.queue.auto_approved_24h} ·
-            Refreshes every 60s
+            Refreshes every 5 minutes
           </div>
         </div>
       )}

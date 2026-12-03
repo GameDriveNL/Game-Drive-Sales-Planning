@@ -43,6 +43,7 @@ interface WishlistSummary {
   total_additions: number
   total_deletions: number
   total_is_calculated?: boolean
+  calculated_since?: string | null
   total_purchases: number
 }
 
@@ -797,7 +798,7 @@ export default function WishlistsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '12px', marginBottom: '16px' }}>
                       <div style={statCard}>
                         <div style={{ fontSize: '22px', fontWeight: 700, color: '#1e293b' }}>{formatNumber(wishlistSummary.total_wishlists)}</div>
-                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>{wishlistSummary.total_is_calculated ? 'Outstanding (calculated)' : 'Current Total'}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>{wishlistSummary.total_is_calculated ? `Outstanding (calculated${wishlistSummary.calculated_since ? ` from daily data since ${wishlistSummary.calculated_since}` : ''})` : 'Current Total'}</div>
                       </div>
                       <div style={statCard}>
                         <div style={{ fontSize: '22px', fontWeight: 700, color: '#16a34a' }}>+{formatNumber(wishlistSummary.total_additions)}</div>

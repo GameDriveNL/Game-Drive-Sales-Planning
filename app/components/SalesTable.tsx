@@ -4,6 +4,7 @@ import { useState, useMemo, useCallback } from 'react'
 import { format, parseISO, differenceInDays, addDays } from 'date-fns'
 import { Sale, SaleWithDetails, Platform } from '@/lib/types'
 import { calculateCooldownEnd } from '@/lib/dateUtils'
+import { statusForFlags } from '@/lib/sale-stage'
 import styles from './SalesTable.module.css'
 import * as XLSX from 'xlsx'
 
@@ -77,8 +78,14 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
 
   const handleToggleField = useCallback(async (saleId: string, field: 'is_campaign' | 'is_submitted' | 'is_confirmed', currentValue: boolean) => {
     if (!onUpdate) return
-    await onUpdate(saleId, { [field]: !currentValue })
-  }, [onUpdate])
+    const sale = sales.find(s => s.id === saleId)
+    if (field === 'is_campaign' || !sale) {
+      await onUpdate(saleId, { [field]: !currentValue })
+      return
+    }
+    const flags = { is_submitted: !!sale.is_submitted, is_confirmed: !!sale.is_confirmed, [field]: !currentValue }
+    await onUpdate(saleId, { [field]: !currentValue, status: statusForFlags(sale.status, flags.is_submitted, flags.is_confirmed) })
+  }, [onUpdate, sales])
 
   const isEditing = (saleId: string, field: string) =>
     editingCell?.saleId === saleId && editingCell?.field === field

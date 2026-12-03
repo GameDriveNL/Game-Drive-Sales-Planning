@@ -9,7 +9,7 @@
  * The platform sale itself holds no client data. The participating sales come
  * from the caller's own sales list, which row level security already limits.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import { Client, Platform, PlatformEvent, Product, Game, Sale, SaleWithDetails } from '@/lib/types'
 import { validateSale } from '@/lib/validation'
@@ -25,6 +25,8 @@ interface Props {
   sales: SaleWithDetails[]
   products: ProductWithGame[]
   filterClientId: string
+  filterGameId: string
+  filterProductId: string
   canEdit: boolean
   /** True while a saved calendar version is on screen: live sales must not change then */
   viewingVersion: boolean
@@ -48,7 +50,7 @@ function stageLabel(sale: SaleWithDetails) {
   return 'Drafted'
 }
 
-export default function PlatformSales({ platformEvents, platforms, sales, products, filterClientId, canEdit, viewingVersion, onAddSales, onEventsChanged }: Props) {
+export default function PlatformSales({ platformEvents, platforms, sales, products, filterClientId, filterGameId, filterProductId, canEdit, viewingVersion, onAddSales, onEventsChanged }: Props) {
   const [showPast, setShowPast] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -61,6 +63,13 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
 
   const platformById = useMemo(() => new Map(platforms.map(p => [p.id, p])), [platforms])
 
+  // Nothing ticked under one filter may stay ticked, unseen, under another
+  useEffect(() => { setSelected(new Set()) }, [filterClientId, filterGameId, filterProductId])
+  // A saved version on screen closes the picker: it writes live sales
+  useEffect(() => { if (viewingVersion) { setAddingId(null); setSelected(new Set()) } }, [viewingVersion])
+
+  const filtered = !!(filterClientId || filterGameId || filterProductId)
+
   const rows = useMemo(() => {
     const list = platformEvents
       .filter(e => showPast || computeSaleTemporalStatus(e.start_date, e.end_date) !== 'ended')
@@ -70,10 +79,12 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     return list.map(event => {
       const joined = sales.filter(s =>
         takesPart(s, event) &&
-        (!filterClientId || s.product?.game?.client_id === filterClientId))
+        (!filterClientId || s.product?.game?.client_id === filterClientId) &&
+        (!filterGameId || s.product?.game_id === filterGameId) &&
+        (!filterProductId || s.product_id === filterProductId))
       return { event, joined }
     })
-  }, [platformEvents, sales, showPast, filterClientId])
+  }, [platformEvents, sales, showPast, filterClientId, filterGameId, filterProductId])
 
   async function createPlatformSale() {
     if (!isValidPlanningDate(form.start_date) || !isValidPlanningDate(form.end_date)) {
@@ -84,16 +95,23 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       setError('The end date is before the start date.')
       return
     }
+    const name = form.name.trim()
+    if (platformEvents.some(e => e.platform_id === form.platform_id && e.start_date === form.start_date && e.end_date === form.end_date && e.name.toLowerCase() === name.toLowerCase())) {
+      setError('That platform sale already exists with the same platform, name and dates.')
+      return
+    }
     setSaving(true); setError(null)
     try {
       const res = await fetch('/api/platform-events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, name: form.name.trim(), event_type: 'custom' })
+        body: JSON.stringify({ ...form, name, event_type: 'custom' })
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save the platform sale')
       const created = await res.json()
       await onEventsChanged()
+      // A past one would otherwise be hidden and look as if nothing was saved
+      if (computeSaleTemporalStatus(created.start_date, created.end_date) === 'ended') setShowPast(true)
       setForm(emptyForm); setShowForm(false); setOpenId(created.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the platform sale')
@@ -103,7 +121,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
   }
 
   async function deletePlatformSale(event: PlatformEvent) {
-    if (!confirm(`Delete the platform sale "${event.name}"? Product sales already created from it stay on the timeline.`)) return
+    if (!confirm(`Delete the platform sale "${event.name}" for every client? Product sales already created from it stay on the timeline.`)) return
     setSaving(true); setError(null)
     try {
       const res = await fetch(`/api/platform-events?id=${event.id}`, { method: 'DELETE' })
@@ -122,14 +140,17 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     for (const product of products) {
       const clientId = product.game?.client_id
       if (!clientId || (filterClientId && clientId !== filterClientId)) continue
+      if ((filterGameId && product.game_id !== filterGameId) || (filterProductId && product.id !== filterProductId)) continue
       // Products with a platform list only appear for platforms on that list
       const listed = product.product_platforms
       if (listed && listed.length > 0 && !listed.some(pp => pp.platform_id === event.platform_id)) continue
 
       let blocked: string | null = sales.some(s => s.product_id === product.id && takesPart(s, event)) ? 'already in' : null
       if (!blocked) {
-        const check = validateSale({ product_id: product.id, platform_id: event.platform_id, start_date: event.start_date, end_date: event.end_date, sale_type: saleTypeFor(event) }, sales, platform)
-        if (!check.valid) blocked = 'cooldown conflict'
+        // Without cooldown rules only a direct overlap still blocks
+        const rules = event.requires_cooldown === false ? { ...platform, cooldown_days: 0 } : platform
+        const check = validateSale({ product_id: product.id, platform_id: event.platform_id, start_date: event.start_date, end_date: event.end_date, sale_type: saleTypeFor(event) }, sales, rules)
+        if (!check.valid) blocked = event.requires_cooldown === false ? 'overlaps another sale' : 'cooldown conflict'
       }
       const group = groups.get(clientId) || { client: product.game.client?.name || 'Unknown client', items: [] }
       group.items.push({ product, blocked })
@@ -150,14 +171,19 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     })
   }
 
-  async function addProducts(event: PlatformEvent) {
+  /** Ticked products that are visible and still allowed to join right now */
+  function chosen(groups: ReturnType<typeof candidates>) {
+    return groups.flatMap(([, group]) => group.items.filter(i => !i.blocked && selected.has(i.product.id)).map(i => i.product))
+  }
+
+  async function addProducts(event: PlatformEvent, platform: Platform) {
+    if (viewingVersion) return
     const pct = discount.trim() === '' ? undefined : Number(discount)
     if (pct !== undefined && (!Number.isInteger(pct) || pct < 0 || pct > 100)) {
       setError('Discount must be a whole number from 0 to 100.')
       return
     }
-    const toCreate: Omit<Sale, 'id' | 'created_at'>[] = products
-      .filter(p => selected.has(p.id))
+    const toCreate: Omit<Sale, 'id' | 'created_at'>[] = chosen(candidates(event, platform))
       .map(p => ({
         product_id: p.id,
         platform_id: event.platform_id,
@@ -275,7 +301,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                     </tbody>
                   </table>
                 ) : (
-                  <p className={styles.empty}>No product on {platform?.name || 'this platform'} has a sale for these dates{filterClientId ? ' for the selected client' : ''}.</p>
+                  <p className={styles.empty}>No product on {platform?.name || 'this platform'} has a sale for these dates{filtered ? ' within the current filters' : ''}.</p>
                 )}
 
                 {adding && platform && (() => {
@@ -283,7 +309,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                   const length = Math.round((normalizeToLocalDate(event.end_date).getTime() - normalizeToLocalDate(event.start_date).getTime()) / 86400000) - 1
                   return (
                     <div className={styles.picker}>
-                      <h4>Include products{filterClientId ? ' (selected client only)' : ''}</h4>
+                      <h4>Include products{filtered ? ' (current filters only)' : ''}</h4>
                       {platform.max_sale_days && length > platform.max_sale_days ? (
                         <p className={styles.warn}>These dates are longer than the {platform.max_sale_days} day maximum recommended for {platform.name}.</p>
                       ) : null}
@@ -297,7 +323,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                               <label className={styles.groupName}><input type="checkbox" disabled={free.length === 0} checked={all} onChange={e => toggle(free, e.target.checked)} /> {group.client}</label>
                               {group.items.map(({ product, blocked }) => (
                                 <label key={product.id} className={`${styles.item} ${blocked ? styles.blocked : ''}`}>
-                                  <input type="checkbox" disabled={!!blocked} checked={selected.has(product.id)} onChange={e => toggle([product.id], e.target.checked)} />
+                                  <input type="checkbox" disabled={!!blocked} checked={!blocked && selected.has(product.id)} onChange={e => toggle([product.id], e.target.checked)} />
                                   <span>{product.name}</span>
                                   {blocked && <em>{blocked}</em>}
                                 </label>
@@ -308,8 +334,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                       </div>
                       <div className={styles.pickerFoot}>
                         <label>Discount % <input type="number" min={0} max={100} value={discount} placeholder="Optional" onChange={e => setDiscount(e.target.value)} /></label>
-                        <button className={styles.primary} disabled={saving || selected.size === 0} onClick={() => addProducts(event)}>
-                          {saving ? 'Adding...' : `Add ${selected.size} sale${selected.size === 1 ? '' : 's'}`}
+                        <button className={styles.primary} disabled={saving || chosen(groups).length === 0} onClick={() => addProducts(event, platform)}>
+                          {saving ? 'Adding...' : `Add ${chosen(groups).length} sale${chosen(groups).length === 1 ? '' : 's'}`}
                         </button>
                       </div>
                     </div>

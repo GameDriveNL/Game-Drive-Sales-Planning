@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { parseWishlistCsv } from '@/lib/wishlist-csv'
+import { outstandingWishlists, type WishlistMovement } from '@/lib/wishlist-summary'
 
 function getSupabase() {
   return getServerSupabase()
@@ -31,14 +32,31 @@ export async function GET(request: NextRequest) {
 
     // Compute summary
     const rows = data || []
-    // Steam's export and API carry daily movements, not a running total, so
-    // without a recorded total the outstanding count is worked out from them.
-    const recorded = rows.find(r => r.total_wishlists != null)
-    const outstanding = Math.max(0, rows.reduce((sum, r) =>
-      sum + (r.additions || 0) - (r.deletions || 0) - (r.purchases_and_activations || 0) - (r.gifts || 0), 0))
+
+    // Outstanding wishlists need the whole history, not only the 1000 rows
+    // listed above or the chosen date range's start
+    const history: WishlistMovement[] = []
+    for (let page = 0; page < 50; page++) {
+      let all = supabase
+        .from('steam_wishlists')
+        .select('game_id, date, additions, deletions, purchases_and_activations, gifts, total_wishlists')
+        .order('date', { ascending: false })
+        .order('game_id', { ascending: true })
+        .range(page * 1000, page * 1000 + 999)
+      if (gameId) all = all.eq('game_id', gameId)
+      if (clientId) all = all.eq('client_id', clientId)
+      if (dateTo) all = all.lte('date', dateTo)
+      const { data: batch, error: batchError } = await all
+      if (batchError) throw batchError
+      history.push(...(batch || []))
+      if (!batch || batch.length < 1000) break
+    }
+    const outstanding = outstandingWishlists(history)
+
     const summary = {
-      total_wishlists: recorded ? recorded.total_wishlists : outstanding,
-      total_is_calculated: !recorded,
+      total_wishlists: outstanding.total,
+      total_is_calculated: outstanding.calculated,
+      calculated_since: outstanding.since,
       total_rows: rows.length,
       date_range: rows.length > 0 ? { from: rows[rows.length - 1].date, to: rows[0].date } : null,
       total_additions: rows.reduce((sum, r) => sum + (r.additions || 0), 0),

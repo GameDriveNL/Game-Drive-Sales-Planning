@@ -345,7 +345,7 @@ export default function ReportsPage() {
         ...drillCols.map(c => `"${String(row[c.key] || '').replace(/"/g, '""')}"`),
         row.gross_revenue.toFixed(2), row.net_revenue.toFixed(2),
         row.gross_units, row.net_units, row.chargebacks, row.vat.toFixed(2),
-        row.avg_price.toFixed(2), row.refund_rate.toFixed(2),
+        row.avg_price.toFixed(2), row.refund_rate === 0 ? 'n/a' : row.refund_rate.toFixed(2),
       ]
       csvRows.push(vals.join(','))
     }
@@ -950,8 +950,8 @@ ${social && social.total_posts > 0 ? `
                   // A day without a revenue point (before launch, say) moves to the
                   // closest earlier point so its marker is not lost
                   const on = String(ev.event_date).split('T')[0]
-                  if (!data.length || on < data[0].date || on > data[data.length - 1].date) continue
-                  const d = [...data].reverse().find(point => point.date <= on)?.date || on
+                  if (!data.length) continue
+                  const d = [...data].reverse().find(point => point.date <= on)?.date || data[0].date
                   if (!eventDates[d]) eventDates[d] = []
                   eventDates[d].push(ev)
                 }
@@ -1017,7 +1017,7 @@ ${social && social.total_posts > 0 ? `
                           <rect key={`ann-${d.date}`} x={x - 4} y={PAD.top - 4} width="8" height="8"
                             fill="#16a34a" opacity="0.9" transform={`rotate(45 ${x} ${PAD.top})`}>
                             <title>
-                              {evs.map(e => `${e.event_type}${e.outlet_or_source ? ` — ${e.outlet_or_source}` : ''}${e.notes ? `: ${e.notes}` : ''}`).join('\n')}
+                              {evs.map(e => `${String(e.event_date).split('T')[0]} ${e.event_type}${e.outlet_or_source ? ` — ${e.outlet_or_source}` : ''}${e.notes ? `: ${e.notes}` : ''}`).join('\n')}
                             </title>
                           </rect>
                         )
@@ -1845,7 +1845,7 @@ ${social && social.total_posts > 0 ? `
                                 <td style={{ ...tdStyle, textAlign: 'right', color: row.chargebacks > 0 ? '#dc2626' : '#334155' }}>{formatNumber(row.chargebacks)}</td>
                                 <td style={{ ...tdStyle, textAlign: 'right' }}>{formatCurrency(row.vat)}</td>
                                 <td style={{ ...tdStyle, textAlign: 'right' }}>{formatCurrency(row.avg_price)}</td>
-                                <td style={{ ...tdStyle, textAlign: 'right', color: row.refund_rate > 5 ? '#dc2626' : '#334155' }}>{row.refund_rate.toFixed(1)}%</td>
+                                <td style={{ ...tdStyle, textAlign: 'right', color: row.refund_rate > 5 ? '#dc2626' : '#334155' }}>{row.refund_rate === 0 ? 'n/a' : `${row.refund_rate.toFixed(1)}%`}</td>
                               </tr>
                             ))}
                             {/* Totals row */}

@@ -25,8 +25,12 @@ export function useChartAnnotations(clientId: string, filter: { gameId?: string;
   // Only the newest request may set state, so a slow answer for a previous
   // client cannot overwrite the current one
   const latest = useRef(0)
+  const currentClient = useRef(clientId)
+  currentClient.current = clientId
 
   const reload = useCallback(async () => {
+    // A save or delete that finishes after a client switch holds an old reload
+    if (clientId !== currentClient.current) return
     const request = ++latest.current
     if (!isClient(clientId)) { setAll([]); setError(null); return }
     try {
@@ -69,7 +73,10 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState({ event_date: '', annotation_type: 'launch', title: '', game_id: '', notes: '' })
 
-  useEffect(() => { setAdding(false); setError(null) }, [clientId])
+  const shownClient = useRef(clientId)
+  shownClient.current = clientId
+
+  useEffect(() => { setAdding(false); setSaving(false); setExpanded(false); setError(null) }, [clientId])
 
   function openForm() {
     setForm({ event_date: format(new Date(), 'yyyy-MM-dd'), annotation_type: 'launch', title: '', game_id: state.gameId, notes: '' })
@@ -86,10 +93,11 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
         body: JSON.stringify({ ...form, client_id: clientId, game_id: form.game_id || null })
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save the annotation')
+      if (shownClient.current !== clientId) return
       setAdding(false)
       await state.reload()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the annotation')
+      if (shownClient.current === clientId) setError(err instanceof Error ? err.message : 'Could not save the annotation')
     } finally {
       setSaving(false)
     }
@@ -97,8 +105,11 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
 
   async function remove(a: ChartAnnotation) {
     if (!confirm(`Delete the annotation "${a.title}"?`)) return
-    const res = await fetch(`/api/annotations?id=${a.id}&client_id=${a.client_id}`, { method: 'DELETE' })
-    if (!res.ok) setError('Could not delete the annotation')
+    setError(null)
+    const ok = await fetch(`/api/annotations?id=${a.id}&client_id=${a.client_id}`, { method: 'DELETE' })
+      .then(res => res.ok, () => false)
+    if (shownClient.current !== a.client_id) return
+    if (!ok) setError('Could not delete the annotation')
     await state.reload()
   }
 

@@ -46,7 +46,8 @@ export function isValidPlanningDate(date: string | null | undefined): boolean {
   if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return false
   if (year < MIN_PLANNING_YEAR || year > MAX_PLANNING_YEAR) return false
   if (month < 1 || month > 12) return false
-  if (day < 1 || day > 31) return false
+  // Day 0 of the next month is the last day of this one, so 31 February is rejected
+  if (day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return false
   return true
 }
 

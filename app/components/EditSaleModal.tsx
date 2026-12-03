@@ -11,6 +11,7 @@ import { normalizeToLocalDate, calculateCooldownEnd } from '@/lib/dateUtils'
 // "7PM CEST off-by-one" symptom)
 const parseISO = normalizeToLocalDate
 import SalePredictionPanel from './SalePredictionPanel'
+import { flagsForStatus, statusForFlags } from '@/lib/sale-stage'
 import styles from './AddSaleModal.module.css'
 
 interface EditSaleModalProps {
@@ -444,7 +445,13 @@ export default function EditSaleModal({
               <label>Status</label>
               <select
                 value={status}
-                onChange={e => setStatus(e.target.value as SaleStatus)}
+                onChange={e => {
+                  const next = e.target.value as SaleStatus
+                  const flags = flagsForStatus(next)
+                  setStatus(next)
+                  if (flags.is_submitted !== undefined) setIsSubmitted(flags.is_submitted)
+                  if (flags.is_confirmed !== undefined) setIsConfirmed(flags.is_confirmed)
+                }}
               >
                 <option value="planned">Drafted</option>
                 <option value="submitted">Submitted</option>
@@ -511,7 +518,10 @@ export default function EditSaleModal({
               <input 
                 type="checkbox" 
                 checked={isSubmitted}
-                onChange={e => setIsSubmitted(e.target.checked)}
+                onChange={e => {
+                  setIsSubmitted(e.target.checked)
+                  setStatus(s => statusForFlags(s, e.target.checked, isConfirmed))
+                }}
               />
               <span>Submitted?</span>
             </label>
@@ -520,7 +530,10 @@ export default function EditSaleModal({
               <input 
                 type="checkbox" 
                 checked={isConfirmed}
-                onChange={e => setIsConfirmed(e.target.checked)}
+                onChange={e => {
+                  setIsConfirmed(e.target.checked)
+                  setStatus(s => statusForFlags(s, isSubmitted, e.target.checked))
+                }}
               />
               <span>Confirmed?</span>
             </label>

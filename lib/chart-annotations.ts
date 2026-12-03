@@ -65,7 +65,11 @@ export function bucketAnnotations(dates: string[], annotations: ChartAnnotation[
 }
 
 /** How many days the last point of a chart covers: monthly totals or single days */
-export const lastSpanDays = (dates: string[]) => dates.length > 1 && dates.every(d => d.endsWith('-01')) ? 31 : 1
+export function lastSpanDays(dates: string[]) {
+  if (dates.length < 2 || !dates.every(d => d.slice(0, 10).endsWith('-01'))) return 1
+  const [year, month] = dates[dates.length - 1].split('-').map(Number)
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
 
 /**
  * The game a product belongs to, matched on name: the longest game name the
@@ -74,7 +78,12 @@ export const lastSpanDays = (dates: string[]) => dates.length > 1 && dates.every
 export function gameForProduct(games: { id: string; name: string }[], product: string): string | null {
   const name = product.toLowerCase()
   const match = games
-    .filter(g => name.startsWith(g.name.toLowerCase()))
+    // Whole words only: the game "Go" is not part of "Golf Club"
+    .filter(g => {
+      const prefix = g.name.toLowerCase()
+      const next = name.charAt(prefix.length)
+      return name.startsWith(prefix) && next === next.toUpperCase() && next === next.toLowerCase() && !/\d/.test(next)
+    })
     .sort((a, b) => b.name.length - a.name.length)[0]
   return match ? match.id : null
 }

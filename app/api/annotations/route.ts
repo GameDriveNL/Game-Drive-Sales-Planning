@@ -36,8 +36,10 @@ export async function GET(request: NextRequest) {
 
   const from = params.get('date_from')
   const to = params.get('date_to')
-  if (from && DATE.test(from)) query = query.gte('event_date', from)
-  if (to && DATE.test(to)) query = query.lte('event_date', to)
+  const real = (d: string) => DATE.test(d) && isValidPlanningDate(d)
+  if ((from && !real(from)) || (to && !real(to))) return bad('Please enter a valid date')
+  if (from) query = query.gte('event_date', from)
+  if (to) query = query.lte('event_date', to)
 
   const { data, error } = await query
   if (error) {

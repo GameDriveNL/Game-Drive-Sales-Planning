@@ -29,6 +29,7 @@ import { GeneratedSale, CalendarVariation, generatedSaleToCreateFormat } from '@
 import { useUndo } from '@/lib/undo-context'
 import { useAuth } from '@/lib/auth-context'
 import { normalizeToLocalDate } from '@/lib/dateUtils'
+import { flagsForStatus } from '@/lib/sale-stage'
 import styles from './page.module.css'
 import { Sale, Platform, Product, Game, Client, SaleWithDetails, PlatformEvent, SaleSnapshot } from '@/lib/types'
 
@@ -214,7 +215,7 @@ export default function GameDriveDashboard() {
     if (updates.discount_percentage !== undefined) { dbUpdates.discount_percentage = updates.discount_percentage === null ? undefined : updates.discount_percentage }
     if (updates.platform_id !== undefined) dbUpdates.platform_id = updates.platform_id
     if (updates.sale_name !== undefined) dbUpdates.sale_name = updates.sale_name || undefined
-    if (updates.status !== undefined) dbUpdates.status = updates.status as SaleStatus
+    if (updates.status !== undefined) Object.assign(dbUpdates, { status: updates.status as SaleStatus }, flagsForStatus(updates.status as SaleStatus))
     setSales(prev => prev.map(sale => { if (!saleIds.includes(sale.id)) return sale; return { ...sale, ...dbUpdates } as SaleWithDetails }))
     try { for (const saleId of saleIds) { const { error } = await supabase.from('sales').update(dbUpdates).eq('id', saleId); if (error) throw error }; if (updates.platform_id) { await fetchSales() } }
     catch (err: unknown) { const errorMessage = err instanceof Error ? err.message : 'Failed to update sales'; console.error('Error bulk updating sales:', err); setError(errorMessage); await fetchSales() }
@@ -231,7 +232,7 @@ export default function GameDriveDashboard() {
       const { data, error } = await supabase.from('sales').insert(salesToCreate).select(`*, product:products(*, game:games(*, client:clients(*))), platform:platforms(*)`)
       if (error) throw error
       if (data && data.length > 0) { setSales(prev => [...prev, ...data].sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())); pushAction({ type: 'BATCH_CREATE_SALES', sales: data.map(s => ({ id: s.id, data: salesToCreate.find(sc => sc.product_id === s.product_id && sc.start_date === s.start_date && sc.platform_id === s.platform_id) as Record<string, unknown> })) }) }
-    } catch (err: unknown) { const errorMessage = err instanceof Error ? err.message : 'Failed to import sales'; console.error('Error importing sales:', err); throw new Error(errorMessage) }
+    } catch (err: unknown) { const errorMessage = (err as { message?: string } | null)?.message || 'Failed to import sales'; console.error('Error importing sales:', err); throw new Error(errorMessage) }
   }, [pushAction])
 
   const handleDuplicateSales = useCallback(async (salesToCreate: Omit<Sale, 'id' | 'created_at'>[]) => {
@@ -770,7 +771,7 @@ export default function GameDriveDashboard() {
       </div>
 
       <div className={styles.mainContent}>
-        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : sales} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} />) : viewMode === 'analysis' ? (<SaleAnalysis sales={filteredSales} platforms={platforms} />) : (<PlatformSales platformEvents={platformEvents} platforms={platforms} sales={sales} products={products.filter(p => p.game?.sales_planning_enabled !== false && p.game?.client?.sales_planning_enabled !== false)} filterClientId={filterClientId} canEdit={canEdit} viewingVersion={!!activeVersionId} onAddSales={handleBulkImport} onEventsChanged={fetchPlatformEvents} />)}
+        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : sales} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} />) : viewMode === 'analysis' ? (<SaleAnalysis sales={filteredSales} platforms={platforms} />) : (<PlatformSales platformEvents={platformEvents} platforms={platforms} sales={sales} products={products.filter(p => p.game?.sales_planning_enabled !== false && p.game?.client?.sales_planning_enabled !== false)} filterClientId={filterClientId} filterGameId={filterGameId} filterProductId={filterProductId} canEdit={canEdit} viewingVersion={!!activeVersionId} onAddSales={handleBulkImport} onEventsChanged={fetchPlatformEvents} />)}
       </div>
 
       {showCoverage && Object.keys(coverageByDate).length > 0 && (

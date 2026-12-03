@@ -17,5 +17,11 @@ export function takesPart(sale: Period, event: Period): boolean {
   // Both end days count
   const shared = Math.min(saleEnd, eventEnd) - Math.max(saleStart, eventStart) + 1
   const shorter = Math.min(saleEnd - saleStart, eventEnd - eventStart) + 1
+  const longer = Math.max(saleEnd - saleStart, eventEnd - eventStart) + 1
+  // A one day period on the first or last day of a longer one is a changeover too
+  if (shorter === 1 && longer > 1) {
+    const [single, from, to] = saleStart === saleEnd ? [saleStart, eventStart, eventEnd] : [eventStart, saleStart, saleEnd]
+    return single > from && single < to
+  }
   return shared > shorter / 2
 }

@@ -214,7 +214,8 @@ export default function AnalyticsPage() {
         // Build wishlist query with filters
         let wlQuery = supabase.from('steam_wishlists')
           .select('game_id, date, additions, deletions, purchases_and_activations, gifts, game:games(name, client_id)')
-          .order('date', { ascending: true })
+          // Newest first so the row limit drops old days, not recent ones
+          .order('date', { ascending: false })
           .limit(1000)
 
         if (dateRange.start) wlQuery = wlQuery.gte('date', dateRange.start.toISOString().split('T')[0])
@@ -234,7 +235,7 @@ export default function AnalyticsPage() {
         const [wlRes, blRes] = await Promise.all([wlQuery, blQuery])
 
         if (wlRes.data) {
-          let rows = wlRes.data.map(r => {
+          let rows = [...wlRes.data].reverse().map(r => {
             const gameObj = (r as Record<string, unknown>).game as { name: string; client_id: string } | null
             return {
               game: gameObj?.name || 'Unknown',
@@ -472,9 +473,12 @@ export default function AnalyticsPage() {
   }, [supabase, selectedClient])
 
   // Fetch performance data
+  // Only the newest load may put its answer on screen
+  const performanceRequest = useRef(0)
   const fetchPerformanceData = useCallback(async () => {
     // Wait until a specific client is selected (set by fetchClients on mount)
     if (selectedClient === 'all') return
+    const request = ++performanceRequest.current
 
     setIsLoading(true)
     setLoadError(null)
@@ -503,6 +507,7 @@ export default function AnalyticsPage() {
       // deliberately no fallback to the old unbounded function: if this one is missing, show the error.
       const { data, error } = await supabase.rpc('get_analytics_performance_rows_v2', rpcArgs)
 
+      if (request !== performanceRequest.current) return
       if (error) throw error
 
       // { grain, raw_row_count, total_days, rows, country_totals }
@@ -565,6 +570,7 @@ export default function AnalyticsPage() {
         setSummaryStats(null)
       }
     } catch (error) {
+      if (request !== performanceRequest.current) return
       console.error('Error fetching performance data:', error)
       // Never leave the previous client's or range's numbers on screen under the new selection
       setPerformanceData([])
@@ -574,7 +580,7 @@ export default function AnalyticsPage() {
       setCountryTotals([])
       setLoadError((error as { message?: string } | null)?.message || 'Unknown error')
     } finally {
-      setIsLoading(false)
+      if (request === performanceRequest.current) setIsLoading(false)
     }
   }, [supabase, dateRange, selectedProduct, selectedClient, selectedRegion, selectedPlatform, clientPlatformMap])
 
@@ -1675,9 +1681,15 @@ export default function AnalyticsPage() {
 
     const chartDates = chartData.map(d => d.date)
     const notesByBar = bucketAnnotations(chartDates, chartNotes.annotations, lastSpanDays(chartDates))
+    // Every column gets the same slot, so a pin never lifts one bar above its neighbours
     const barNote = (idx: number) => {
+      if (notesByBar.size === 0) return null
       const notes = notesByBar.get(idx)
-      return notes ? <span title={notes.map(a => a.title).join('\n')} style={{ cursor: 'help', fontSize: '11px' }}>📌</span> : null
+      return (
+        <span title={notes?.map(a => `${a.event_date}: ${a.title}`).join('\n')} style={{ display: 'block', height: '16px', lineHeight: '16px', fontSize: '11px', cursor: notes ? 'help' : 'default' }}>
+          {notes ? '📌' : ''}
+        </span>
+      )
     }
 
     // Stacked bar chart rendering (revenue + units side by side)
@@ -3135,8 +3147,12 @@ export default function AnalyticsPage() {
             <select className={styles.filterSelect} value={selectedClient} onChange={(e) => {
               setSelectedClient(e.target.value)
               setSelectedProduct('all')
+              setSelectedRegion('all')
+              setSelectedPlatform('all')
               setProducts([])
               setRegions([])
+              setPlatforms([])
+              setWishlistGames([])
             }}>
               {clients.map(client => (<option key={client.id} value={client.id}>{client.name}</option>))}
             </select>
@@ -3158,8 +3174,9 @@ export default function AnalyticsPage() {
                     {r.product_name} (no sales)
                   </option>
                 ))}
-              {products.length === 0 && wishlistGames
-                .filter(name => !noSalesProducts.some(r => r.product_name === name))
+              {wishlistGames
+                // Games that already have a product listed above are not "wishlists only"
+                .filter(name => !products.some(p => p.startsWith(name)) && !noSalesProducts.some(r => r.product_name === name))
                 .map(name => (
                   <option key={`wishlist-${name}`} value={name}>
                     {name} (wishlists only)
@@ -3331,11 +3348,11 @@ export default function AnalyticsPage() {
                 <p className={styles.emptyDescription} style={{ fontSize: '12px', opacity: 0.7 }}>Details: {loadError}</p>
                 <button className={styles.emptyButton} onClick={fetchPerformanceData}>Try again</button>
               </>
-            ) : wishlistGames.length > 0 ? (
+            ) : wishlistGames.some(name => selectedProduct === 'all' || name === selectedProduct) ? (
               <>
-                <h3 className={styles.emptyTitle}>No sales in this view yet</h3>
+                <h3 className={styles.emptyTitle}>No sales in this view</h3>
                 <p className={styles.emptyDescription}>
-                  There is wishlist data for {wishlistGames.join(', ')}. Sales figures appear here once a game is on sale.
+                  There are no sales for this selection. There is wishlist data for {wishlistGames.filter(name => selectedProduct === 'all' || name === selectedProduct).join(', ')}.
                 </p>
                 <Link
                   href={`/analytics/wishlists?client=${selectedClient}`}
@@ -3344,6 +3361,7 @@ export default function AnalyticsPage() {
                 >
                   View wishlists
                 </Link>
+                <button className={styles.emptyButton} onClick={() => setShowImportModal(true)}>Import CSV Data</button>
               </>
             ) : (
               <>
