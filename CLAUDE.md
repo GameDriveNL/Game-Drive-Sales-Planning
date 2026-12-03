@@ -113,6 +113,10 @@ The middleware only proves *some* user is signed in. Every API route that reads 
 Access is enforced centrally in `middleware.ts` using `lib/access-policy.ts` (route to feature, read versus write, client scope) and `lib/access-context.ts`. Viewers are read only, users without `all_clients` can only touch their own clients, and any `/api` route missing from `ROUTE_POLICIES` is **superadmin only**, so when you add an API route, add it to the policy table (a POST that only computes needs `readPost`). A route with scope `client` or `filtered` also needs an entry per method in `lib/access-rules.ts` (which fields the handler scopes by, which fields name records) or limited accounts are refused; a rule must match what the handler really reads. Role changes take up to 60 seconds to apply (cache). List routes that return many clients must also filter with `getAllowedClientIds`.
 Never return full secrets to the browser (mask them), and never whitelist a route in `middleware.ts` unless it enforces its own auth. Webhooks use signed URLs (`lib/webhook-sig.ts`).
 
+## Database access (row level security)
+
+A new table needs row level security enabled, policies tied to `has_client_access` where rows belong to a client, and, if signed in users can reach it, the restrictive `active_accounts_only` policy (see migration `20261203184024_tighten_row_access.sql`). New accounts start inactive until invited or activated in Settings > Users.
+
 ## Key Reference
 
 - **Production:** https://platform.game-drive.nl/ (custom domain → `game-drive-sales-planning` Vercel project on GameDriveNL team)

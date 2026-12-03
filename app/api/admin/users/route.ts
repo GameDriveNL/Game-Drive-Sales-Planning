@@ -167,7 +167,7 @@ export async function PUT(request: Request) {
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
       // Deactivating also blocks sign-in and session refresh at the auth
-      // provider, since is_active alone is only checked in the UI.
+      // provider, on top of the access checks that read is_active.
       if (is_active !== undefined) {
         const { error: banError } = await serverSupabase.auth.admin.updateUserById(userId, {
           ban_duration: is_active ? 'none' : '876000h',
