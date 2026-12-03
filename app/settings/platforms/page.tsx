@@ -43,23 +43,28 @@ export default function SettingsPlatformsPage() {
 
   const handleSave = async (platform: Platform) => {
     setSaveStatus('Saving...')
-    const { error } = await supabase
-      .from('platforms')
-      .update({
-        cooldown_days: platform.cooldown_days,
-        color_hex: platform.color_hex,
-        approval_required: platform.approval_required,
-        max_sale_days: platform.max_sale_days,
-        special_sales_no_cooldown: platform.special_sales_no_cooldown
+    // Saved through the API: signed in browsers can only read this table, and a
+    // direct update changes nothing without reporting an error.
+    try {
+      const res = await fetch('/api/platforms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: platform.id,
+          cooldown_days: platform.cooldown_days,
+          color_hex: platform.color_hex,
+          approval_required: platform.approval_required,
+          max_sale_days: platform.max_sale_days,
+          special_sales_no_cooldown: platform.special_sales_no_cooldown
+        })
       })
-      .eq('id', platform.id)
-
-    if (!error) {
+      if (!res.ok) throw new Error(`Save failed with status ${res.status}`)
       setSaveStatus('Saved!')
       setEditingPlatform(null)
       fetchPlatforms()
       setTimeout(() => setSaveStatus(null), 2000)
-    } else {
+    } catch (err) {
+      console.error('Platform save failed:', err)
       setSaveStatus('Error saving')
     }
   }
@@ -137,20 +142,22 @@ export default function SettingsPlatformsPage() {
                     </p>
                   </div>
                 </div>
-                <button
-                  onClick={() => setEditingPlatform(editingPlatform?.id === platform.id ? null : platform)}
-                  style={{
-                    padding: '8px 16px',
-                    backgroundColor: editingPlatform?.id === platform.id ? '#f1f5f9' : 'white',
-                    color: '#475569',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '6px',
-                    fontSize: '14px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {editingPlatform?.id === platform.id ? 'Cancel' : 'Edit'}
-                </button>
+                {canEdit && (
+                  <button
+                    onClick={() => setEditingPlatform(editingPlatform?.id === platform.id ? null : platform)}
+                    style={{
+                      padding: '8px 16px',
+                      backgroundColor: editingPlatform?.id === platform.id ? '#f1f5f9' : 'white',
+                      color: '#475569',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '6px',
+                      fontSize: '14px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {editingPlatform?.id === platform.id ? 'Cancel' : 'Edit'}
+                  </button>
+                )}
               </div>
 
               {editingPlatform?.id === platform.id && (

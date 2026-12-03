@@ -62,6 +62,20 @@ export default function SetupPage() {
 
     setLoading(true)
 
+    // Save the name before the password, so that a failure here is shown and
+    // the form can simply be sent again.
+    if (displayName.trim()) {
+      const { error: nameError } = await supabase.rpc('set_own_display_name', {
+        new_name: displayName.trim(),
+      })
+
+      if (nameError) {
+        setError(`Your name could not be saved: ${nameError.message}`)
+        setLoading(false)
+        return
+      }
+    }
+
     // Update password
     const { error: passwordError } = await supabase.auth.updateUser({
       password,
@@ -71,15 +85,6 @@ export default function SetupPage() {
       setError(passwordError.message)
       setLoading(false)
       return
-    }
-
-    // Update display name in user_profiles
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user && displayName.trim()) {
-      await supabase
-        .from('user_profiles')
-        .update({ display_name: displayName.trim() })
-        .eq('id', user.id)
     }
 
     router.push('/')
@@ -168,6 +173,7 @@ export default function SetupPage() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Your name"
+              maxLength={100}
               style={{
                 width: '100%', padding: '10px 12px', fontSize: '14px',
                 border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
