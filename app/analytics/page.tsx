@@ -2882,7 +2882,7 @@ export default function AnalyticsPage() {
               <path d={makeLine(d => d.dels)} fill="none" stroke="#dc2626" strokeWidth={1.5} strokeDasharray="4 2" />
               <path d={makeLine(d => d.purch)} fill="none" stroke="#2563eb" strokeWidth={2} />
               <AnnotationMarkers annotations={chartNotes.annotations} top={cPad.top} bottom={cPad.top + plotH} size={4}
-                x={evenlySpacedX(chartData.map(([date]) => date), cPad.left, xStep)} />
+                x={evenlySpacedX(chartData.map(([date]) => date), cPad.left, xStep, lastSpanDays(chartData.map(([date]) => date)))} />
               {chartData.filter((_, i) => i % Math.max(1, Math.floor(chartData.length / 8)) === 0 || i === chartData.length - 1).map(([date], idx) => {
                 const origIdx = chartData.findIndex(([d]) => d === date)
                 const x = cPad.left + origIdx * xStep

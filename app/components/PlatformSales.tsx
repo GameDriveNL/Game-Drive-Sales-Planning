@@ -9,8 +9,8 @@
  * The platform sale itself holds no client data. The participating sales come
  * from the caller's own sales list, which row level security already limits.
  */
-import { useEffect, useMemo, useState } from 'react'
-import { format } from 'date-fns'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { addDays, format } from 'date-fns'
 import { Client, Platform, PlatformEvent, Product, Game, Sale, SaleWithDetails } from '@/lib/types'
 import { validateSale } from '@/lib/validation'
 import { takesPart } from '@/lib/platform-sales'
@@ -38,6 +38,10 @@ const emptyForm = { platform_id: '', name: '', start_date: '', end_date: '', req
 
 const day = (d: string) => format(normalizeToLocalDate(d), 'MMM d, yyyy')
 
+/** A sale lasts at least a day: it ends the day after it starts, or later */
+const saleEndFor = (event: PlatformEvent) =>
+  event.end_date > event.start_date ? event.end_date : format(addDays(normalizeToLocalDate(event.start_date), 1), 'yyyy-MM-dd')
+
 function saleTypeFor(event: PlatformEvent): NonNullable<Sale['sale_type']> {
   if (event.event_type === 'seasonal') return 'seasonal'
   if (event.event_type === 'festival') return 'festival'
@@ -55,6 +59,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
+  // Blocks a second click that arrives before the disabled button has rendered
+  const busy = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [addingId, setAddingId] = useState<string | null>(null)
@@ -91,8 +97,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       setError('Please enter valid start and end dates.')
       return
     }
-    if (form.end_date < form.start_date) {
-      setError('The end date is before the start date.')
+    if (form.end_date <= form.start_date) {
+      setError('The end date must be after the start date. For a one day sale, end it the next day.')
       return
     }
     const name = form.name.trim()
@@ -100,6 +106,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       setError('That platform sale already exists with the same platform, name and dates.')
       return
     }
+    if (busy.current) return
+    busy.current = true
     setSaving(true); setError(null)
     try {
       const res = await fetch('/api/platform-events', {
@@ -116,6 +124,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the platform sale')
     } finally {
+      busy.current = false
       setSaving(false)
     }
   }
@@ -149,7 +158,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       if (!blocked) {
         // Without cooldown rules only a direct overlap still blocks
         const rules = event.requires_cooldown === false ? { ...platform, cooldown_days: 0 } : platform
-        const check = validateSale({ product_id: product.id, platform_id: event.platform_id, start_date: event.start_date, end_date: event.end_date, sale_type: saleTypeFor(event) }, sales, rules)
+        const check = validateSale({ product_id: product.id, platform_id: event.platform_id, start_date: event.start_date, end_date: saleEndFor(event), sale_type: saleTypeFor(event) }, sales, rules)
         if (!check.valid) blocked = event.requires_cooldown === false ? 'overlaps another sale' : 'cooldown conflict'
       }
       const group = groups.get(clientId) || { client: product.game.client?.name || 'Unknown client', items: [] }
@@ -189,13 +198,14 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
         platform_id: event.platform_id,
         client_id: p.game.client_id,
         start_date: event.start_date,
-        end_date: event.end_date,
+        end_date: saleEndFor(event),
         discount_percentage: pct,
         sale_name: event.name,
         sale_type: saleTypeFor(event),
         status: 'planned' as const
       }))
-    if (toCreate.length === 0) return
+    if (toCreate.length === 0 || busy.current) return
+    busy.current = true
     setSaving(true); setError(null)
     try {
       await onAddSales(toCreate)
@@ -203,6 +213,7 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add the sales')
     } finally {
+      busy.current = false
       setSaving(false)
     }
   }

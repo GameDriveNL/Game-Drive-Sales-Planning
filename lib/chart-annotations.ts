@@ -64,9 +64,18 @@ export function bucketAnnotations(dates: string[], annotations: ChartAnnotation[
   return buckets
 }
 
-/** How many days the last point of a chart covers: monthly totals or single days */
-export function lastSpanDays(dates: string[]) {
-  if (dates.length < 2 || !dates.every(d => d.slice(0, 10).endsWith('-01'))) return 1
+/**
+ * How many days the last point of a chart covers: monthly totals or single days.
+ * Sales data trails by a day or two, so a note dated after a recent last day
+ * (such as today's) still shows on that last point.
+ */
+export function lastSpanDays(dates: string[], now = new Date()) {
+  if (dates.length === 0) return 1
+  if (dates.length < 2 || !dates.every(d => d.slice(0, 10).endsWith('-01'))) {
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+    const trailing = Math.round((today - toMs(dates[dates.length - 1])) / 86400000)
+    return trailing >= 1 && trailing <= 3 ? trailing + 1 : 1
+  }
   const [year, month] = dates[dates.length - 1].split('-').map(Number)
   return new Date(Date.UTC(year, month, 0)).getUTCDate()
 }

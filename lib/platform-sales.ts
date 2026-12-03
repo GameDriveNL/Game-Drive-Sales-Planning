@@ -21,7 +21,8 @@ export function takesPart(sale: Period, event: Period): boolean {
   // A one day period on the first or last day of a longer one is a changeover too
   if (shorter === 1 && longer > 1) {
     const [single, from, to] = saleStart === saleEnd ? [saleStart, eventStart, eventEnd] : [eventStart, saleStart, saleEnd]
-    return single > from && single < to
+    // A sale that starts that day and ends the next is the one day sale itself
+    return (single > from && single < to) || (single === from && to === from + 1)
   }
   return shared > shorter / 2
 }
