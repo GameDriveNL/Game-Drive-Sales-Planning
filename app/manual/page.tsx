@@ -106,7 +106,15 @@ const SECTIONS: Section[] = [
       ]},
 
       { kind: 'h3', text: 'Dashboard Builder (edit mode)' },
-      { kind: 'p', text: 'Click "Dashboard Builder" to enter edit mode. Drag widgets around, add new ones, remove the ones you do not use. Click Save Layout to persist. Layout is per-user.' },
+      { kind: 'p', text: 'You can arrange the Analytics widgets to suit you. Click "Dashboard Builder" at the top right of Analytics to enter edit mode. It only changes the Analytics page; the Dashboard page has a fixed layout.' },
+      { kind: 'list', items: [
+        'Drag a widget onto another to reorder. Stat cards move among stat cards, charts among charts.',
+        'The pencil changes a widget\'s title, type or metric. The X removes it. Add Widget creates a new one.',
+        'The size buttons on a chart switch between half and full width, and normal and tall.',
+        'Reset brings back the default layout.',
+        'Save Layout keeps your changes on your account, so they follow you to other computers. Cancel discards them.',
+        'The Steam Wishlists and Proposition Comparison sections further down are fixed and are not part of the builder.',
+      ]},
 
       { kind: 'h3', text: 'Wishlists & Demo (sub-page)' },
       { kind: 'p', text: 'Top-right of Analytics → "Wishlists & Demo". Has three tabs: Wishlists, Bundles, Demo. All three are scoped to one game at a time — pick the client and game at the top of the page.' },

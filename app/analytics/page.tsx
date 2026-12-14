@@ -45,10 +45,13 @@ function chartTooltipPlacement(xPercent: number, yPercent: number): { left: stri
   }
 }
 
+// Where layouts were kept before they were saved per account
+const LEGACY_LAYOUT_KEY = 'gamedrive-dashboard-layout-v2'
+
 export default function AnalyticsPage() {
   const supabase = createClientComponentClient()
   const searchParams = useSearchParams()
-  const { hasAccess, loading: authLoading } = useAuth()
+  const { hasAccess, loading: authLoading, profile } = useAuth()
   const canView = hasAccess('analytics', 'view')
   const canEdit = hasAccess('analytics', 'edit')
 
@@ -105,6 +108,11 @@ export default function AnalyticsPage() {
   
   // Editable dashboard state
   const [isEditMode, setIsEditMode] = useState(false)
+  // Dashboard Builder layout, stored per account. savedLayoutRef is what Cancel returns to.
+  const savedLayoutRef = useRef<DashboardWidget[]>(DEFAULT_WIDGETS)
+  const [layoutLoaded, setLayoutLoaded] = useState(false)
+  const [isSavingLayout, setIsSavingLayout] = useState(false)
+  const [layoutError, setLayoutError] = useState('')
   const [widgets, setWidgets] = useState<DashboardWidget[]>(DEFAULT_WIDGETS)
   const [draggedWidget, setDraggedWidget] = useState<string | null>(null)
   const [showAddWidgetModal, setShowAddWidgetModal] = useState(false)
@@ -1215,9 +1223,27 @@ export default function AnalyticsPage() {
     setShowAddWidgetModal(false)
   }
 
-  const saveLayout = () => {
-    // Save to localStorage for now (could save to Supabase later)
-    localStorage.setItem('gamedrive-dashboard-layout-v2', JSON.stringify(widgets))
+  const saveLayout = async () => {
+    if (!profile?.id) return
+    setIsSavingLayout(true)
+    setLayoutError('')
+    const { error } = await supabase.from('user_dashboard_layouts').upsert(
+      { user_id: profile.id, page: 'analytics', widgets, updated_at: new Date().toISOString() },
+      { onConflict: 'user_id,page' }
+    )
+    setIsSavingLayout(false)
+    if (error) {
+      setLayoutError('Your layout could not be saved. Please try again.')
+      return
+    }
+    savedLayoutRef.current = widgets
+    localStorage.removeItem(LEGACY_LAYOUT_KEY)
+    setIsEditMode(false)
+  }
+
+  const cancelLayout = () => {
+    setWidgets(savedLayoutRef.current)
+    setLayoutError('')
     setIsEditMode(false)
   }
 
@@ -1227,21 +1253,39 @@ export default function AnalyticsPage() {
 
   const handleSaveWidget = (updatedWidget: DashboardWidget) => {
     setWidgets(prev => prev.map(w => w.id === updatedWidget.id ? updatedWidget : w))
-    localStorage.setItem('gamedrive-dashboard-layout-v2', JSON.stringify(widgets))
     setEditingWidget(null)
   }
 
-  // Load saved layout
+  // Load the layout saved on this account. Layouts saved before they moved to
+  // the account live in this browser, and are used until the next Save Layout.
   useEffect(() => {
-    const saved = localStorage.getItem('gamedrive-dashboard-layout-v2')
-    if (saved) {
-      try {
-        setWidgets(JSON.parse(saved))
-      } catch (e) {
-        console.error('Failed to load saved layout', e)
+    if (!profile?.id) return
+    let stale = false
+    const load = async () => {
+      const { data } = await supabase
+        .from('user_dashboard_layouts')
+        .select('widgets')
+        .eq('user_id', profile.id)
+        .eq('page', 'analytics')
+        .maybeSingle()
+      if (stale) return
+      let stored: unknown = data?.widgets
+      if (!stored) {
+        try {
+          stored = JSON.parse(localStorage.getItem(LEGACY_LAYOUT_KEY) || 'null')
+        } catch (e) {
+          console.error('Failed to load saved layout', e)
+        }
       }
+      if (Array.isArray(stored)) {
+        savedLayoutRef.current = stored as DashboardWidget[]
+        setWidgets(stored as DashboardWidget[])
+      }
+      setLayoutLoaded(true)
     }
-  }, [])
+    load()
+    return () => { stale = true }
+  }, [supabase, profile?.id])
 
   // Set initial date range to 60D on mount
   useEffect(() => {
@@ -3092,11 +3136,14 @@ export default function AnalyticsPage() {
                   </svg>
                   Reset
                 </button>
-                <button className={styles.saveButton} onClick={saveLayout}>
+                <button className={styles.resetButton} onClick={cancelLayout} disabled={isSavingLayout}>
+                  Cancel
+                </button>
+                <button className={styles.saveButton} onClick={saveLayout} disabled={isSavingLayout}>
                   <svg className={styles.buttonIcon} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
-                  Save Layout
+                  {isSavingLayout ? 'Saving...' : 'Save Layout'}
                 </button>
               </>
             ) : (
@@ -3112,7 +3159,7 @@ export default function AnalyticsPage() {
                   </svg>
                   Wishlists &amp; Demo
                 </Link>
-                <button className={styles.editButton} onClick={() => setIsEditMode(true)}>
+                <button className={styles.editButton} onClick={() => setIsEditMode(true)} disabled={!layoutLoaded}>
                   <svg className={styles.buttonIcon} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
@@ -3141,7 +3188,7 @@ export default function AnalyticsPage() {
               <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <span>Edit Mode: Click X to remove widgets, or add new ones with the Add Widget button</span>
+              <span>{layoutError || 'Edit Mode: drag to reorder, click X to remove, or add new ones with the Add Widget button. Save Layout keeps your changes.'}</span>
             </div>
           </div>
         )}
@@ -3825,10 +3872,6 @@ export default function AnalyticsPage() {
             widget={editingWidget}
             onClose={() => setEditingWidget(null)}
             onSave={handleSaveWidget}
-            products={products}
-            clients={clients}
-            regions={regions}
-            platforms={['Steam', 'PlayStation', 'Epic', 'GOG', 'Itch.io']}
           />
         )}
       </div>
