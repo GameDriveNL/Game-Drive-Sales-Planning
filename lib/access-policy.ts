@@ -87,6 +87,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'coverage-timeline': p('pr_coverage', 'pr_coverage', 'client'),
   'coverage-platform-stats': p('pr_coverage', 'pr_coverage', 'unrestricted'),
   'coverage/reception': p('pr_coverage', 'pr_coverage', 'client'),
+  'coverage/scan-review': p('pr_coverage', 'pr_coverage', 'filtered'),
   'coverage-health/scanner-health': p('pr_coverage', 'pr_coverage', 'shared'),
   'coverage-health/creator-watch': p('pr_coverage', 'pr_coverage', 'client'),
   'coverage-health/diagnostic': p('superadmin', 'superadmin', 'unrestricted'),

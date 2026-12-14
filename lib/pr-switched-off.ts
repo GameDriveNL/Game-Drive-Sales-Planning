@@ -26,3 +26,16 @@ export async function getSwitchedOffGameIds(
       .filter(id => hasSource.has(id) && !hasActive.has(id))
   )
 }
+
+// Stops every scanner for these games: their sources and tracked creators.
+export async function stopScanning(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  gameIds: string[]
+): Promise<{ message: string } | null> {
+  const [sources, creators] = await Promise.all([
+    db.from('coverage_sources').update({ is_active: false }).in('game_id', gameIds),
+    db.from('creator_watch').update({ enabled: false }).in('game_id', gameIds),
+  ])
+  return sources.error || creators.error || null
+}

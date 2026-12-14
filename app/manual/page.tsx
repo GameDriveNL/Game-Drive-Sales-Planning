@@ -172,7 +172,8 @@ const SECTIONS: Section[] = [
       { kind: 'h3', text: 'Stopping coverage and saving cost' },
       { kind: 'list', items: [
         'Switch PR off on a finished game. That stops its sources. Switching it on again brings them back.',
-        'A game that shows PR off but was never switched on is still picked up by web search and RSS. To stop it, switch PR on and then off (switching on also starts a search for past coverage).',
+        'A game that shows PR off but was never switched on is still picked up by web search and RSS. The Dashboard and the PR Dashboard ask you about these games: choose Stop scanning to end it, or Keep scanning to be asked again in 60 days.',
+        'Creator Watch channels of a stopped game are switched off too. Switch them back on under Sources if you resume.',
       ]},
       { kind: 'h3', text: 'Frequently asked' },
       { kind: 'list', items: [

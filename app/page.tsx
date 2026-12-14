@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import Link from 'next/link'
 import { Sidebar } from './components/Sidebar'
+import ScanReviewNotice from './components/ScanReviewNotice'
 
 interface NameValue { name: string; value: number }
 interface CoverageHighlight { id: string; title: string; url: string; publish_date: string; coverage_type: string; monthly_unique_visitors: number; review_score: number | null; outlet: { name: string; tier: string } | null }
@@ -135,6 +136,8 @@ export default function DashboardPage() {
           {clients.map(cl => <option key={cl.id} value={cl.id}>{cl.name}</option>)}
         </select>
       </div>
+
+      <ScanReviewNotice />
 
       {loading && (
         <div style={{ textAlign: 'center', padding: '64px', color: '#64748b' }}>Loading dashboard...</div>

@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { CoverageNav } from '../components/CoverageNav'
+import ScanReviewNotice from '../../components/ScanReviewNotice'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import ScannerHealthPanel from '../components/ScannerHealthPanel'
 import { CoverageImporter } from '../components/CoverageImporter'
@@ -370,6 +371,8 @@ export default function DashboardPage() {
           </div>
 
           <CoverageNav />
+
+          <ScanReviewNotice />
 
           {/* Filters */}
           <div style={{

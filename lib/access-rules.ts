@@ -151,6 +151,7 @@ export const CLIENT_RULES: Record<string, Partial<Record<Method, ClientRule>>> =
   },
   'coverage-export': { GET: { ...BY_GAME_OR_CLIENT, records: { campaign_id: 'campaign' } } },
   'coverage-timeline': { GET: BY_GAME_OR_CLIENT },
+  'coverage/scan-review': { POST: { need: ['game_id'] } },
   'coverage/reception': { GET: BY_CLIENT },
   // Without a list of items it enriches every client's
   'coverage-enrich': {

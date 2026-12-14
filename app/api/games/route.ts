@@ -2,6 +2,7 @@ import { NextResponse, after } from 'next/server'
 import { cronAuthHeaders, requireUser, getAllowedClientIds, refuseClaimedSteamApp } from '@/lib/api-auth'
 import { serverSupabase as supabase } from '@/lib/supabase'
 import { autoEnrollGameInScrapers } from '@/lib/auto-enroll'
+import { stopScanning } from '@/lib/pr-switched-off'
 
 // GET - Fetch all games with client info
 export async function GET(request: Request) {
@@ -155,10 +156,7 @@ export async function PUT(request: Request) {
     // coverage_sources so scrapers stop polling for it — keeps cost and
     // noise down. Sources are reactivated on re-enable via autoEnroll.
     if (data && updates.pr_tracking_enabled === false && before?.pr_tracking_enabled) {
-      await supabase
-        .from('coverage_sources')
-        .update({ is_active: false })
-        .eq('game_id', data.id)
+      await stopScanning(supabase, [data.id])
     }
 
     return NextResponse.json(data)

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
+import { stopScanning } from '@/lib/pr-switched-off'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -46,11 +47,8 @@ export async function GET(request: Request) {
   }
 
   // Stop the scanners too, not just the flag
-  const { error: sourceErr } = await supabase
-    .from('coverage_sources')
-    .update({ is_active: false })
-    .in('game_id', ids)
-  if (sourceErr) console.error('coverage-auto-disable: deactivating sources failed', sourceErr)
+  const stopError = await stopScanning(supabase, ids)
+  if (stopError) console.error('coverage-auto-disable: stopping scanners failed', stopError)
 
   return NextResponse.json({
     disabled: expired.length,
