@@ -537,6 +537,26 @@ export default function WishlistsPage() {
       if (effectiveDemoWindowEnd) actQuery = actQuery.lte('date', effectiveDemoWindowEnd)
       const { data: actRows } = await actQuery
 
+      // The daily sync stores activations in steam_sales, the backfill button in
+      // performance_metrics. A date can be in both, so take the larger, not the sum
+      const syncRows: Array<{ sale_date: string; units_activated: number }> = []
+      for (let from = 0; selectedClient && from < 10000; from += 1000) {
+        let syncQuery = supabase
+          .from('steam_sales')
+          .select('sale_date, units_activated')
+          .eq('client_id', selectedClient)
+          .eq('app_name', demo.name)
+          .gt('units_activated', 0)
+          .order('sale_date')
+          .order('id')
+          .range(from, from + 999)
+        if (effectiveDemoWindowStart) syncQuery = syncQuery.gte('sale_date', effectiveDemoWindowStart)
+        if (effectiveDemoWindowEnd) syncQuery = syncQuery.lte('sale_date', effectiveDemoWindowEnd)
+        const { data: page } = await syncQuery
+        syncRows.push(...(page || []))
+        if (!page || page.length < 1000) break
+      }
+
       // Wishlist adds for the PARENT game in the same window
       let wlQuery = supabase
         .from('steam_wishlists')
@@ -554,6 +574,16 @@ export default function WishlistsPage() {
         pt.downloads += Number(r.gross_units_activated || 0)
         byDate.set(key, pt)
       }
+      const syncByDate = new Map<string, number>()
+      for (const r of syncRows) {
+        const key = String(r.sale_date)
+        syncByDate.set(key, (syncByDate.get(key) || 0) + Number(r.units_activated || 0))
+      }
+      syncByDate.forEach((activations, key) => {
+        const pt = byDate.get(key) || { date: key, downloads: 0, wishlist_adds: 0 }
+        pt.downloads = Math.max(pt.downloads, activations)
+        byDate.set(key, pt)
+      })
       for (const r of wlRows || []) {
         const key = String(r.date)
         const pt = byDate.get(key) || { date: key, downloads: 0, wishlist_adds: 0 }
@@ -576,7 +606,7 @@ export default function WishlistsPage() {
       console.error('Failed to fetch demo data:', err)
     }
     setDemoLoading(false)
-  }, [selectedGame, selectedDemoId, demoProducts, supabase, effectiveDemoWindowStart, effectiveDemoWindowEnd])
+  }, [selectedGame, selectedClient, selectedDemoId, demoProducts, supabase, effectiveDemoWindowStart, effectiveDemoWindowEnd])
 
   useEffect(() => {
     if (selectedGame && activeTab === 'Demo') fetchDemo()

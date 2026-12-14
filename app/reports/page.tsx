@@ -77,7 +77,8 @@ const DATE_PRESETS = [
 function getDateRange(preset: string): { from: string; to: string } {
   const now = new Date()
   const y = now.getFullYear(), m = now.getMonth(), d = now.getDate()
-  const fmt = (dt: Date) => dt.toISOString().split('T')[0]
+  // Local calendar date: toISOString() would shift it a day back east of UTC
+  const fmt = (dt: Date) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
   switch (preset) {
     case 'last30': return { from: fmt(new Date(y, m, d - 30)), to: fmt(now) }
     case 'last90': return { from: fmt(new Date(y, m, d - 90)), to: fmt(now) }

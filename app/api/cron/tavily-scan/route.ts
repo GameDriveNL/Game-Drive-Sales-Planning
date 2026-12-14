@@ -123,11 +123,13 @@ export async function GET(request: Request) {
     // Auto-provision: create Tavily sources for games that don't have one
     let autoProvisioned = 0
     if (games && games.length > 0) {
-      const gamesWithSources = new Set(
-        ((sources || []) as CoverageSource[])
-          .filter(s => s.game_id)
-          .map(s => s.game_id)
-      )
+      // Includes deactivated sources: switching a source off must not recreate it
+      const { data: allTavily } = await supabase
+        .from('coverage_sources')
+        .select('game_id')
+        .eq('source_type', 'tavily')
+        .not('game_id', 'is', null)
+      const gamesWithSources = new Set((allTavily || []).map(s => s.game_id))
 
       for (const game of games) {
         if (!gamesWithSources.has(game.id)) {

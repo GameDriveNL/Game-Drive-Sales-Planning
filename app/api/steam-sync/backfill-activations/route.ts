@@ -120,26 +120,29 @@ export async function POST(request: Request) {
 
         // Build all upsert rows for this date, then send as a single batch — avoids
         // O(rows) round-trips that would blow past Vercel's 60s function timeout.
-        const upsertPayload = activationRows.flatMap(row => {
+        // Sales and revenue columns are deliberately left out: on an existing row
+        // only the activations are updated, and new rows get the 0 defaults
+        const byKey = new Map<string, {
+          client_id: string; date: string; product_name: string; platform: string
+          country_code: string; gross_units_activated: number
+        }>()
+        for (const row of activationRows) {
           const productName = row.packageid
             ? packageNames.get(row.packageid)
             : row.appid
               ? appNames.get(row.appid)
               : null
-          if (!productName) return []
-          return [{
-            client_id,
-            date,
-            product_name: productName,
-            platform: row.platform || 'Steam',
-            country_code: row.country_code,
-            gross_units_activated: row.gross_units_activated,
-            gross_units_sold: 0,
-            net_units_sold: 0,
-            gross_revenue_usd: 0,
-            net_revenue_usd: 0,
-          }]
-        })
+          if (!productName) continue
+          const platform = row.platform || 'Steam'
+          const key = `${productName}|${platform}|${row.country_code}`
+          const entry = byKey.get(key) || {
+            client_id, date, product_name: productName, platform,
+            country_code: row.country_code, gross_units_activated: 0,
+          }
+          entry.gross_units_activated += Number(row.gross_units_activated || 0)
+          byKey.set(key, entry)
+        }
+        const upsertPayload = Array.from(byKey.values())
 
         if (upsertPayload.length === 0) continue
 

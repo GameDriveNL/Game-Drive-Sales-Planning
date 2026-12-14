@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     .select('id, name, pr_coverage_until')
     .eq('pr_tracking_enabled', true)
     .not('pr_coverage_until', 'is', null)
-    .lte('pr_coverage_until', today)
+    .lt('pr_coverage_until', today) // the end date itself is still covered
 
   if (selectErr) {
     console.error('coverage-auto-disable: select failed', selectErr)
@@ -44,6 +44,13 @@ export async function GET(request: Request) {
     console.error('coverage-auto-disable: update failed', updateErr)
     return NextResponse.json({ error: updateErr.message }, { status: 500 })
   }
+
+  // Stop the scanners too, not just the flag
+  const { error: sourceErr } = await supabase
+    .from('coverage_sources')
+    .update({ is_active: false })
+    .in('game_id', ids)
+  if (sourceErr) console.error('coverage-auto-disable: deactivating sources failed', sourceErr)
 
   return NextResponse.json({
     disabled: expired.length,

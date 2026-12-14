@@ -603,6 +603,7 @@ export default function ProductMatchingPage() {
                 <option value="dlc">DLC</option>
                 <option value="soundtrack">Soundtrack</option>
                 <option value="bundle">Bundle</option>
+                <option value="demo">Demo</option>
               </select>
             </div>
 

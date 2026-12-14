@@ -5,6 +5,7 @@ import { detectOutletCountry } from '@/lib/outlet-country'
 import { matchGameFromContent, matchesWord, classifyCoverageType } from '@/lib/coverage-utils'
 import { inferTerritory } from '@/lib/territory'
 import { verifyCronAuth } from '@/lib/cron-auth'
+import { getSwitchedOffGameIds } from '@/lib/pr-switched-off'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -228,19 +229,21 @@ export async function GET(request: Request) {
       .select('keyword, keyword_type, client_id, game_id')
 
     const allKeywords = (keywords || []) as Keyword[]
+    const switchedOff = await getSwitchedOffGameIds(supabase)
     const whitelistByClient = new Map<string, string[]>()
     const blacklistGlobal: string[] = []
 
     for (const kw of allKeywords) {
       if (kw.keyword_type === 'blacklist') {
         blacklistGlobal.push(kw.keyword)
-      } else {
+      } else if (!kw.game_id || !switchedOff.has(kw.game_id)) {
         if (!whitelistByClient.has(kw.client_id)) whitelistByClient.set(kw.client_id, [])
         whitelistByClient.get(kw.client_id)!.push(kw.keyword)
       }
     }
 
-    const { data: games } = await supabase.from('games').select('id, name, client_id')
+    const { data: everyGame } = await supabase.from('games').select('id, name, client_id')
+    const games = (everyGame || []).filter(g => !switchedOff.has(g.id))
 
     // Add game names as implicit whitelist keywords
     if (games) {

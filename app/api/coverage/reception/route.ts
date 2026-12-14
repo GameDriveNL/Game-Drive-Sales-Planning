@@ -15,27 +15,35 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'client_id is required' }, { status: 400 })
   }
 
-  let query = supabase
-    .from('coverage_items')
-    .select(`
-      id, title, url, publish_date, coverage_type, sentiment, territory,
-      monthly_unique_visitors, review_score, quotes, source_type,
-      outlet:outlets(id, name, tier),
-      game:games(id, name)
-    `)
-    .eq('client_id', clientId)
-    .eq('approval_status', 'approved')
+  const fetchPage = (start: number) => {
+    let query = supabase
+      .from('coverage_items')
+      .select(`
+        id, title, url, publish_date, coverage_type, sentiment, territory,
+        monthly_unique_visitors, review_score, quotes, source_type,
+        outlet:outlets(id, name, tier),
+        game:games(id, name)
+      `)
+      .eq('client_id', clientId)
+      .in('approval_status', ['auto_approved', 'manually_approved'])
 
-  if (gameId) query = query.eq('game_id', gameId)
-  if (from) query = query.gte('publish_date', from)
-  if (to) query = query.lte('publish_date', to)
+    if (gameId) query = query.eq('game_id', gameId)
+    if (from) query = query.gte('publish_date', from)
+    if (to) query = query.lte('publish_date', to)
 
-  query = query.order('publish_date', { ascending: true })
+    query = query.order('publish_date', { ascending: true }).order('id').range(start, start + 999)
+    return query
+  }
 
-  const { data: items, error } = await query
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const items: unknown[] = []
+  for (let start = 0; start < 20000; start += 1000) {
+    const { data: page, error } = await fetchPage(start)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    items.push(...(page || []))
+    if (!page || page.length < 1000) break
+  }
 
-  const rows = (items || []) as unknown as Array<{
+  const rows = items as unknown as Array<{
     id: string; title: string | null; url: string; publish_date: string | null;
     coverage_type: string | null; sentiment: string | null; territory: string | null;
     monthly_unique_visitors: number | null; review_score: number | null;

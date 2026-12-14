@@ -79,11 +79,11 @@ export default function SettingsClientsPage() {
   const [clientForm, setClientForm] = useState({ name: '', email: '', contact_person: '', steam_partner_id: '', sales_planning_enabled: true, pr_tracking_enabled: false })
 
   // Game form
-  const [gameForm, setGameForm] = useState({ name: '', steam_app_id: '', client_id: '', sales_planning_enabled: true, pr_tracking_enabled: false, pr_coverage_until: '', auto_base_product: true, launch_date: '', auto_calendar: true })
+  const [gameForm, setGameForm] = useState({ name: '', steam_app_id: '', client_id: '', sales_planning_enabled: true, pr_tracking_enabled: false, pr_coverage_until: '', auto_base_product: true, launch_date: '' })
   const [baseProductPlatformIds, setBaseProductPlatformIds] = useState<string[]>([])
 
   // Product form
-  const [productForm, setProductForm] = useState({ name: '', game_id: '', product_type: 'base' as string, steam_product_id: '', launch_date: '', product_aliases: '', auto_calendar: true })
+  const [productForm, setProductForm] = useState({ name: '', game_id: '', product_type: 'base' as string, steam_product_id: '', launch_date: '', product_aliases: '' })
   const [productPlatformIds, setProductPlatformIds] = useState<string[]>([])
 
   // Fetch all data via API routes (bypasses RLS)
@@ -230,8 +230,7 @@ export default function SettingsClientsPage() {
       pr_tracking_enabled: client?.pr_tracking_enabled ?? false,
       pr_coverage_until: '',
       auto_base_product: true,
-      launch_date: '',
-      auto_calendar: true
+      launch_date: ''
     })
     setBaseProductPlatformIds([])
     setModalType('addGame')
@@ -243,7 +242,7 @@ export default function SettingsClientsPage() {
       sales_planning_enabled: game.sales_planning_enabled,
       pr_tracking_enabled: game.pr_tracking_enabled,
       pr_coverage_until: game.pr_coverage_until || '',
-      auto_base_product: false, launch_date: '', auto_calendar: false
+      auto_base_product: false, launch_date: ''
     })
     setModalTarget({ gameId: game.id })
     setModalType('editGame')
@@ -273,7 +272,7 @@ export default function SettingsClientsPage() {
         if (gameForm.auto_base_product) {
           const platformsToUse = baseProductPlatformIds.length > 0 ? baseProductPlatformIds : platforms.map(p => p.id)
           try {
-            const productRes = await fetch('/api/products', {
+            await fetch('/api/products', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -285,20 +284,6 @@ export default function SettingsClientsPage() {
                 platform_ids: platformsToUse
               })
             })
-            if (productRes.ok && gameForm.auto_calendar) {
-              const product = await productRes.json()
-              // Auto-generate calendar
-              await fetch('/api/generate-calendar', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  product_id: product.id,
-                  product_name: product.name,
-                  launch_date: gameForm.launch_date,
-                  platform_ids: platformsToUse
-                })
-              }).catch(() => {})
-            }
           } catch (err) {
             console.error('Failed to auto-create base product:', err)
           }
@@ -307,7 +292,6 @@ export default function SettingsClientsPage() {
         // Auto-create PR keyword if PR tracking enabled
         if (gameForm.pr_tracking_enabled) {
           await autoCreateKeywords(gameForm.client_id, game.id, gameForm.name.trim())
-          triggerBackfill(game.id)
         }
 
         setActionMessage({ text: `Game created${gameForm.pr_tracking_enabled ? ' with PR tracking' : ''}`, type: 'success' })
@@ -337,7 +321,6 @@ export default function SettingsClientsPage() {
           if (kwCount === 0) {
             await autoCreateKeywords(currentGame.client_id, currentGame.id, gameForm.name.trim())
           }
-          triggerBackfill(currentGame.id)
         }
 
         setActionMessage({ text: 'Game updated', type: 'success' })
@@ -384,7 +367,6 @@ export default function SettingsClientsPage() {
           if (!game.keyword_count || game.keyword_count === 0) {
             await autoCreateKeywords(game.client_id, gameId, game.name)
           }
-          triggerBackfill(gameId)
           setActionMessage({ text: `PR tracking enabled for ${game.name} — backfill started`, type: 'success' })
         }
       }
@@ -403,7 +385,7 @@ export default function SettingsClientsPage() {
   const openAddProduct = (gameId: string) => {
     setProductForm({
       name: '', game_id: gameId, product_type: 'base', steam_product_id: '',
-      launch_date: '', product_aliases: '', auto_calendar: true
+      launch_date: '', product_aliases: ''
     })
     setProductPlatformIds([])
     setModalType('addProduct')
@@ -416,8 +398,7 @@ export default function SettingsClientsPage() {
       product_type: product.product_type,
       steam_product_id: product.steam_product_id || '',
       launch_date: product.launch_date || '',
-      product_aliases: (product.product_aliases || []).join(', '),
-      auto_calendar: false
+      product_aliases: (product.product_aliases || []).join(', ')
     })
     setModalTarget({ productId: product.id })
     const { data } = await supabase.from('product_platforms').select('platform_id').eq('product_id', product.id)
@@ -450,19 +431,6 @@ export default function SettingsClientsPage() {
         })
         if (!res.ok) throw new Error('Failed to create product')
 
-        if (productForm.auto_calendar) {
-          const product = await res.json()
-          await fetch('/api/generate-calendar', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              product_id: product.id,
-              product_name: product.name,
-              launch_date: productForm.launch_date,
-              platform_ids: platformsToUse
-            })
-          }).catch(() => {})
-        }
 
         setActionMessage({ text: 'Product created', type: 'success' })
       } else {
@@ -514,14 +482,6 @@ export default function SettingsClientsPage() {
     } catch (err) {
       console.error('Failed to auto-create keyword:', err)
     }
-  }
-
-  const triggerBackfill = (gameId: string) => {
-    fetch('/api/coverage-backfill', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game_id: gameId, max_queries: 20 })
-    }).catch(err => console.error('Backfill trigger failed:', err))
   }
 
   // ── UI helpers ──────────────────────────────────────────────
@@ -1076,13 +1036,6 @@ export default function SettingsClientsPage() {
                       <label>Launch Date</label>
                       <input type="date" value={gameForm.launch_date} onChange={e => setGameForm({ ...gameForm, launch_date: e.target.value })} />
                     </div>
-                    <div className={styles.checkboxField}>
-                      <label className={styles.checkboxLabel}>
-                        <input type="checkbox" checked={gameForm.auto_calendar} onChange={e => setGameForm({ ...gameForm, auto_calendar: e.target.checked })} />
-                        Auto-generate sales calendar
-                      </label>
-                      <p className={styles.checkboxHint}>Create a 12-month sales plan from launch date</p>
-                    </div>
                     <div className={styles.formField}>
                       <label>Platforms</label>
                       <p className={styles.fieldHint}>Leave empty for all platforms</p>
@@ -1134,6 +1087,7 @@ export default function SettingsClientsPage() {
                 <option value="edition">Edition/Bundle</option>
                 <option value="soundtrack">Soundtrack</option>
                 <option value="bundle">Bundle</option>
+                <option value="demo">Demo</option>
               </select>
             </div>
             <div className={styles.formField}>
@@ -1150,15 +1104,6 @@ export default function SettingsClientsPage() {
               <p className={styles.fieldHint}>Alternate names for CSV import matching</p>
             </div>
 
-            {modalType === 'addProduct' && (
-              <div className={styles.checkboxField}>
-                <label className={styles.checkboxLabel}>
-                  <input type="checkbox" checked={productForm.auto_calendar} onChange={e => setProductForm({ ...productForm, auto_calendar: e.target.checked })} />
-                  Auto-generate sales calendar
-                </label>
-                <p className={styles.checkboxHint}>Create a 12-month sales plan from launch date</p>
-              </div>
-            )}
 
             <div className={styles.formField}>
               <label>Platforms</label>

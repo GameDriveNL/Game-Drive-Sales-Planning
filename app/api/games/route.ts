@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { cronAuthHeaders, requireUser, getAllowedClientIds, refuseClaimedSteamApp } from '@/lib/api-auth'
 import { serverSupabase as supabase } from '@/lib/supabase'
 import { autoEnrollGameInScrapers } from '@/lib/auto-enroll'
@@ -67,8 +67,8 @@ export async function POST(request: Request) {
     // Auto-enroll game in all scrapers when PR tracking is enabled
     if (data?.id && data?.name && data?.pr_tracking_enabled) {
       await autoEnrollGameInScrapers(supabase, data.id, data.name, data.client_id)
-      // B25: fire retroactive Tavily backfill (~90 days) — fire-and-forget
-      triggerRetroactiveBackfill(data.id).catch(err => console.error('B25 backfill trigger failed:', err))
+      // B25: fire retroactive backfill. after() keeps the function alive until it is sent
+      after(() => triggerRetroactiveBackfill(data.id).catch(err => console.error('B25 backfill trigger failed:', err)))
     }
 
     return NextResponse.json(data)
@@ -121,6 +121,14 @@ export async function PUT(request: Request) {
       updates.store_page_live_date_source = 'manual'
     }
 
+    // The edit form sends pr_tracking_enabled on every save, so only a real
+    // change may enroll, backfill or deactivate anything
+    const { data: before } = await supabase
+      .from('games')
+      .select('pr_tracking_enabled')
+      .eq('id', id)
+      .maybeSingle()
+
     const { data, error } = await supabase
       .from('games')
       .update(updates)
@@ -131,17 +139,22 @@ export async function PUT(request: Request) {
     if (error) throw error
 
     // Auto-enroll when PR tracking is toggled on
-    if (data && updates.pr_tracking_enabled === true) {
+    if (data && updates.pr_tracking_enabled === true && !before?.pr_tracking_enabled) {
+      // Bring back sources that an earlier switch off deactivated
+      await supabase
+        .from('coverage_sources')
+        .update({ is_active: true })
+        .eq('game_id', data.id)
       await autoEnrollGameInScrapers(supabase, data.id, data.name, data.client_id)
       // B25: also trigger retroactive backfill so the user immediately has
       // ~90 days of historical coverage rather than waiting for daily crons
-      triggerRetroactiveBackfill(data.id).catch(err => console.error('B25 backfill trigger failed:', err))
+      after(() => triggerRetroactiveBackfill(data.id).catch(err => console.error('B25 backfill trigger failed:', err)))
     }
 
     // B22: when PR tracking is toggled OFF for a game, deactivate its
     // coverage_sources so scrapers stop polling for it — keeps cost and
     // noise down. Sources are reactivated on re-enable via autoEnroll.
-    if (data && updates.pr_tracking_enabled === false) {
+    if (data && updates.pr_tracking_enabled === false && before?.pr_tracking_enabled) {
       await supabase
         .from('coverage_sources')
         .update({ is_active: false })

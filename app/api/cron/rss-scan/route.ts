@@ -7,6 +7,7 @@ import { domainToOutletName } from '@/lib/outlet-utils'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { matchGameFromContent, matchesWord, classifyCoverageType } from '@/lib/coverage-utils'
 import { autoDiscoverAndCreateRssSource } from '@/lib/rss-discovery'
+import { getSwitchedOffGameIds } from '@/lib/pr-switched-off'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -191,6 +192,7 @@ export async function GET(request: Request) {
       .select('keyword, keyword_type, client_id, game_id')
 
     const allKeywords = (keywords || []) as Keyword[]
+    const switchedOff = await getSwitchedOffGameIds(supabase)
 
     // Build keyword maps per client/game
     const whitelistByClient = new Map<string, string[]>()
@@ -199,7 +201,7 @@ export async function GET(request: Request) {
     for (const kw of allKeywords) {
       if (kw.keyword_type === 'blacklist') {
         blacklistGlobal.push(kw.keyword)
-      } else {
+      } else if (!kw.game_id || !switchedOff.has(kw.game_id)) {
         const key = kw.client_id
         if (!whitelistByClient.has(key)) whitelistByClient.set(key, [])
         whitelistByClient.get(key)!.push(kw.keyword)
@@ -208,7 +210,8 @@ export async function GET(request: Request) {
 
     // 3. Fetch all clients + games for matching
     const { data: clients } = await supabase.from('clients').select('id, name')
-    const { data: games } = await supabase.from('games').select('id, name, client_id')
+    const { data: everyGame } = await supabase.from('games').select('id, name, client_id')
+    const games = (everyGame || []).filter(g => !switchedOff.has(g.id))
 
     // Add all game names as implicit whitelist keywords for their clients
     // This ensures RSS feeds can match articles by game name even without explicit keywords
