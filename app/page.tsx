@@ -5,6 +5,8 @@ import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import Link from 'next/link'
 import { Sidebar } from './components/Sidebar'
 import ScanReviewNotice from './components/ScanReviewNotice'
+import DashboardTrendChart, { type DashboardTrend } from './components/DashboardTrendChart'
+import { AnnotationPanel, useChartAnnotations } from './components/ChartAnnotations'
 
 interface NameValue { name: string; value: number }
 interface CoverageHighlight { id: string; title: string; url: string; publish_date: string; coverage_type: string; monthly_unique_visitors: number; review_score: number | null; outlet: { name: string; tier: string } | null }
@@ -46,6 +48,9 @@ export default function DashboardPage() {
   const [selectedClient, setSelectedClient] = useState('')
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<DashboardData | null>(null)
+  const [trend, setTrend] = useState<DashboardTrend | null>(null)
+  const [trendLoading, setTrendLoading] = useState(false)
+  const chartNotes = useChartAnnotations(selectedClient)
 
   useEffect(() => {
     const stored = localStorage.getItem('gd-dashboard-client')
@@ -87,13 +92,43 @@ export default function DashboardPage() {
     if (selectedClient) fetchDashboard()
   }, [selectedClient, fetchDashboard])
 
+  // The chart loads apart from the metrics; a slow answer for a previous
+  // client must not replace the current client's chart
+  useEffect(() => {
+    setTrend(null)
+    if (!selectedClient) { setTrendLoading(false); return }
+    let cancelled = false
+    setTrendLoading(true)
+    fetch(`/api/dashboard?client_id=${selectedClient}&trend=1`)
+      .then(async res => {
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error)
+        if (!cancelled) setTrend(json)
+      })
+      .catch(err => {
+        console.error('Dashboard trend fetch error:', err)
+        if (!cancelled) setTrend({
+          from: '', to: new Date().toISOString().slice(0, 10), revenue: [], revenue_error: 'error',
+          wishlists: { has_data: false, total: 0, total_is_calculated: false, series: [] }, wishlists_error: 'error'
+        })
+      })
+      .finally(() => { if (!cancelled) setTrendLoading(false) })
+    return () => { cancelled = true }
+  }, [selectedClient])
+
+  // Wishlists now against 30 days ago: the series is outstanding wishlists per day
+  const wishlistSeries = trend?.wishlists.series || []
+  const wishlistChange = wishlistSeries.length > 30
+    ? wishlistSeries[wishlistSeries.length - 1].total - wishlistSeries[wishlistSeries.length - 31].total
+    : 0
+
   // Styles
   const pageStyle: React.CSSProperties = { padding: '32px', maxWidth: '1400px', margin: '0 auto' }
   const headerStyle: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }
   const h1Style: React.CSSProperties = { fontSize: '24px', fontWeight: 700, color: '#1e293b' }
   const selectStyle: React.CSSProperties = { padding: '8px 16px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', minWidth: '220px', background: '#fff' }
   const cardStyle: React.CSSProperties = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', marginBottom: '16px' }
-  const metricGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '24px' }
+  const metricGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }
   const metricCard: React.CSSProperties = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px' }
   const metricValue: React.CSSProperties = { fontSize: '28px', fontWeight: 700, color: '#1e293b', lineHeight: 1.2 }
   const metricLabel: React.CSSProperties = { fontSize: '13px', color: '#64748b', marginTop: '4px' }
@@ -174,6 +209,15 @@ export default function DashboardPage() {
               <div style={metricLabel}>Units Sold (30d)</div>
             </div>
             <div style={metricCard}>
+              <div style={metricValue}>
+                {trendLoading ? '...' : trend?.wishlists.has_data ? formatNumber(trend.wishlists.total) : '-'}
+                {trend?.wishlists.has_data && wishlistChange !== 0 && (
+                  <span style={changeBadge(wishlistChange)}>{wishlistChange > 0 ? '+' : ''}{formatNumber(wishlistChange)}</span>
+                )}
+              </div>
+              <div style={metricLabel}>{trend && !trend.wishlists.has_data && !trendLoading ? 'Wishlists (no data yet)' : 'Wishlists (outstanding, 30d change)'}</div>
+            </div>
+            <div style={metricCard}>
               <div style={metricValue}>{c ? formatNumber(c.total_pieces) : '0'}</div>
               <div style={metricLabel}>Coverage Pieces (30d)</div>
             </div>
@@ -182,6 +226,10 @@ export default function DashboardPage() {
               <div style={metricLabel}>Audience Reach (30d)</div>
             </div>
           </div>
+
+          {/* Sales and wishlists over the last 1 to 3 months, with annotations */}
+          <DashboardTrendChart trend={trend} loading={trendLoading} annotations={chartNotes.annotations} />
+          <AnnotationPanel clientId={selectedClient} state={chartNotes} />
 
           {/* Two column: Top Products + Revenue by Platform */}
           <div style={twoCol}>

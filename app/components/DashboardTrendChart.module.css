@@ -1,0 +1,225 @@
+.card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ranges {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: #f1f5f9;
+  border-radius: 8px;
+}
+
+.range,
+.rangeOn {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rangeOn {
+  background: #fff;
+  color: #d22939;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatchRev,
+.swatchWl,
+.swatchNote {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.swatchRev { background: #d22939; }
+.swatchWl { background: #2563eb; }
+.swatchNote { background: #7c3aed; }
+
+.chart {
+  position: relative;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.grid {
+  stroke: #e2e8f0;
+  stroke-width: 1;
+}
+
+.axisRev,
+.axisWl,
+.axisDate {
+  font-size: 11px;
+}
+
+.axisRev { fill: #d22939; }
+.axisWl { fill: #2563eb; }
+.axisDate { fill: #64748b; }
+
+.areaRev { fill: rgba(210, 41, 57, 0.1); }
+
+.lineRev {
+  fill: none;
+  stroke: #d22939;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.lineWl {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.cross {
+  stroke: #94a3b8;
+  stroke-width: 1;
+}
+
+.dotRev { fill: #d22939; stroke: #fff; stroke-width: 2; }
+.dotWl { fill: #2563eb; stroke: #fff; stroke-width: 2; }
+
+.noteLine {
+  stroke: #7c3aed;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.35;
+}
+
+.noteLineOn {
+  stroke: #7c3aed;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  opacity: 0.9;
+}
+
+.noteDot {
+  cursor: help;
+  outline: none;
+}
+
+.noteCount {
+  fill: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.tip {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  min-width: 190px;
+  max-width: 280px;
+  padding: 10px 12px;
+  background: #1e293b;
+  color: #f8fafc;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+  transform: translateX(14px);
+}
+
+.tip[data-flip='left'] {
+  transform: translateX(calc(-100% - 14px));
+}
+
+.tip strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.tipNote {
+  margin-top: 4px;
+  color: #ddd6fe;
+}
+
+.noteBlock {
+  margin-top: 6px;
+}
+
+.noteType {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.noteText {
+  margin-top: 2px;
+  color: #cbd5e1;
+}
+
+.empty {
+  padding: 48px 0;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.error {
+  margin-top: 8px;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.foot {
+  margin-top: 6px;
+  color: #94a3b8;
+  font-size: 11px;
+}

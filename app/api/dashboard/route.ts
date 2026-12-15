@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
+import { outstandingWishlists, wishlistSeries, type WishlistMovement } from '@/lib/wishlist-summary'
 
 function getSupabase() {
   return getServerSupabase()
@@ -14,6 +15,8 @@ export async function GET(request: NextRequest) {
   if (!clientId) {
     return NextResponse.json({ error: 'client_id is required' }, { status: 400 })
   }
+
+  if (searchParams.get('trend')) return trend(supabase, clientId)
 
   try {
     const now = new Date()
@@ -123,4 +126,68 @@ export async function GET(request: NextRequest) {
     const message = err instanceof Error ? err.message : 'Unknown error'
     return NextResponse.json({ error: message }, { status: 500 })
   }
+}
+
+const TREND_DAYS = 90
+
+/**
+ * Daily revenue and outstanding wishlists for the last 90 days, for the
+ * dashboard chart. Loaded apart from the metrics so a slow client does not
+ * hold up the page, and each half can fail without taking the other down.
+ */
+async function trend(supabase: ReturnType<typeof getSupabase>, clientId: string) {
+  const now = new Date()
+  const fmt = (d: Date) => d.toISOString().split('T')[0]
+  const to = fmt(now)
+  const from = fmt(new Date(now.getTime() - (TREND_DAYS - 1) * 24 * 60 * 60 * 1000))
+
+  const revenue = (async () => {
+    // The prior window is empty (a single day, end exclusive): only the daily trend is wanted
+    const { data, error } = await supabase.rpc('get_dashboard_sales_summary', {
+      p_client_id: clientId,
+      p_current_from: from,
+      p_current_to: to,
+      p_prior_from: from,
+      p_prior_to: from,
+    })
+    if (error) throw error
+    return ((data || {}) as { revenue_trend?: { date: string; value: number }[] }).revenue_trend || []
+  })()
+
+  const wishlists = (async () => {
+    const history: WishlistMovement[] = []
+    for (let page = 0; page < 50; page++) {
+      const { data, error } = await supabase
+        .from('steam_wishlists')
+        .select('game_id, date, additions, deletions, purchases_and_activations, gifts, total_wishlists')
+        .eq('client_id', clientId)
+        .lte('date', to)
+        .order('date', { ascending: false })
+        .order('game_id', { ascending: true })
+        .range(page * 1000, page * 1000 + 999)
+      if (error) throw error
+      history.push(...(data || []))
+      if (!data || data.length < 1000) break
+    }
+    const outstanding = outstandingWishlists(history)
+    return {
+      has_data: history.length > 0,
+      total: outstanding.total,
+      total_is_calculated: outstanding.calculated,
+      series: history.length > 0 ? wishlistSeries(history, from, to) : []
+    }
+  })()
+
+  const [revenueResult, wishlistResult] = await Promise.allSettled([revenue, wishlists])
+  const failed = (r: PromiseSettledResult<unknown>) =>
+    r.status === 'rejected' ? (r.reason instanceof Error ? r.reason.message : 'Unknown error') : null
+
+  return NextResponse.json({
+    from,
+    to,
+    revenue: revenueResult.status === 'fulfilled' ? revenueResult.value : [],
+    revenue_error: failed(revenueResult),
+    wishlists: wishlistResult.status === 'fulfilled' ? wishlistResult.value : { has_data: false, total: 0, total_is_calculated: false, series: [] },
+    wishlists_error: failed(wishlistResult),
+  })
 }
