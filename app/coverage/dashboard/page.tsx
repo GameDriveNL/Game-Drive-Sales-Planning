@@ -1,5 +1,6 @@
 'use client'
 
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../../components/DateRangeControl'
@@ -242,11 +243,8 @@ export default function DashboardPage() {
   // ─── Compute stats ──────────────────────────────────────────────────────
 
   // A YouTube video reaches its views, as in client reports; everything else its stored audience
-  const itemReach = (item: (typeof approved)[number]) => {
-    const meta = (item as { source_metadata?: { views?: unknown } | null }).source_metadata
-    const views = (item as { source_type?: string | null }).source_type === 'youtube' ? Number(meta?.views) || 0 : 0
-    return views || item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0
-  }
+  const itemReach = (item: (typeof approved)[number]) =>
+    youtubeReach(item as { source_type?: unknown; source_metadata?: unknown }) ?? (item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0)
 
   const totalCoverage = approved.length
   const totalAudienceReach = useMemo(() =>
@@ -254,11 +252,8 @@ export default function DashboardPage() {
     [approved]
   )
   // Real views where we have them (YouTube), otherwise ~3% of monthly visitors (industry standard)
-  const itemViews = (item: (typeof approved)[number]) => {
-    const meta = (item as { source_metadata?: { views?: unknown } | null }).source_metadata
-    const views = (item as { source_type?: string | null }).source_type === 'youtube' ? Number(meta?.views) || 0 : 0
-    return views || itemReach(item) * 0.03
-  }
+  const itemViews = (item: (typeof approved)[number]) =>
+    youtubeReach(item as { source_type?: unknown; source_metadata?: unknown }) ?? itemReach(item) * 0.03
   const estimatedViews = Math.round(approved.reduce((sum, item) => sum + itemViews(item), 0))
   const uniqueOutlets = useMemo(() => {
     const set = new Set<string>()

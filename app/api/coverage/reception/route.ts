@@ -1,3 +1,4 @@
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
       .from('coverage_items')
       .select(`
         id, title, url, publish_date, coverage_type, sentiment, territory,
-        monthly_unique_visitors, review_score, quotes, source_type,
+        monthly_unique_visitors, review_score, quotes, source_type, source_metadata,
         outlet:outlets(id, name, tier),
         game:games(id, name)
       `)
@@ -43,7 +44,10 @@ export async function GET(request: NextRequest) {
     if (!page || page.length < 1000) break
   }
 
-  const rows = items as unknown as Array<{
+  const rows = (items as Array<Record<string, unknown>>).map(row => {
+    const views = youtubeReach(row)
+    return views === null ? row : { ...row, monthly_unique_visitors: views }
+  }) as unknown as Array<{
     id: string; title: string | null; url: string; publish_date: string | null;
     coverage_type: string | null; sentiment: string | null; territory: string | null;
     monthly_unique_visitors: number | null; review_score: number | null;

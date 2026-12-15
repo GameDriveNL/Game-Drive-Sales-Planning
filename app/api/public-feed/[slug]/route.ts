@@ -1,3 +1,4 @@
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { quotedContains } from '@/lib/postgrest'
@@ -54,7 +55,7 @@ export async function GET(
       .select(`
         id, title, url, publish_date, territory, coverage_type,
         monthly_unique_visitors, review_score, quotes, sentiment,
-        campaign_section,
+        campaign_section, source_type, source_metadata,
         outlet:outlets(id, name, domain, tier, monthly_unique_visitors, country),
         campaign:coverage_campaigns(id, name)
       `)
@@ -74,7 +75,15 @@ export async function GET(
 
     if (itemsError) throw itemsError
 
-    const coverageItems = items || []
+    let videoViews = 0
+    const coverageItems = (items || []).map(row => {
+      const { source_type, source_metadata, ...item } = row as Record<string, unknown>
+      const views = youtubeReach({ source_type, source_metadata })
+      if (views === null) return item
+      videoViews += views
+      const outlet = item.outlet as Record<string, unknown> | null
+      return { ...item, monthly_unique_visitors: views, outlet: outlet && { ...outlet, monthly_unique_visitors: views } }
+    }) as Record<string, unknown>[]
 
     // Compute summary stats
     let totalReach = 0
@@ -129,7 +138,7 @@ export async function GET(
       summary: {
         total_pieces: coverageItems.length,
         total_audience_reach: totalReach,
-        estimated_views: Math.round(totalReach * 0.02),
+        estimated_views: Math.round(videoViews + (totalReach - videoViews) * 0.02),
         avg_review_score: scoredCount > 0 ? Math.round((totalScoreSum / scoredCount) * 10) / 10 : null,
         tier_breakdown: Object.entries(tierBreakdown).sort((a, b) => b[1] - a[1]),
         type_breakdown: Object.entries(typeBreakdown).sort((a, b) => b[1] - a[1]),

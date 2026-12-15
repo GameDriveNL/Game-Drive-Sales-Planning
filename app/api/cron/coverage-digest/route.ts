@@ -1,3 +1,4 @@
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
@@ -36,7 +37,11 @@ function formatNumber(n: number): string {
   return String(n)
 }
 
-function buildDigestHtml(clientName: string, items: CoverageItem[], dateRange: string): string {
+function buildDigestHtml(clientName: string, rawItems: CoverageItem[], dateRange: string): string {
+  const items = rawItems.map(i => {
+    const views = youtubeReach(i as { source_type?: unknown; source_metadata?: unknown })
+    return views === null ? i : { ...i, monthly_unique_visitors: views }
+  })
   const totalReach = items.reduce((sum, i) => sum + (Number(i.monthly_unique_visitors) || 0), 0)
   const reviews = items.filter(i => i.review_score != null)
   const avgScore = reviews.length > 0 ? reviews.reduce((sum, i) => sum + Number(i.review_score || 0), 0) / reviews.length : null
@@ -168,7 +173,7 @@ export async function GET(request: NextRequest) {
 
         const { data: items } = await supabase
           .from('coverage_items')
-          .select('id, title, url, publish_date, coverage_type, source_type, monthly_unique_visitors, review_score, sentiment, outlets(name, domain, tier), games(name)')
+          .select('id, title, url, publish_date, coverage_type, source_type, source_metadata, monthly_unique_visitors, review_score, sentiment, outlets(name, domain, tier), games(name)')
           .eq('client_id', config.client_id)
           .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
           .gte('discovered_at', sinceDate.toISOString())

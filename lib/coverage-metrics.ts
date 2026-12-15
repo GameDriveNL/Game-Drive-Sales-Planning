@@ -67,6 +67,15 @@ export function getDisplayMetrics(sourceType: string | null, meta: Meta | null):
   }
 }
 
+/**
+ * A YouTube video reaches its views (0 until they have been fetched), whatever its
+ * channel or outlet is stored with. Null for anything else, so callers keep their own rule.
+ */
+export function youtubeReach(item: { source_type?: unknown; source_metadata?: unknown }): number | null {
+  if (item.source_type !== 'youtube') return null
+  return Number((item.source_metadata as { views?: unknown } | null)?.views) || 0
+}
+
 // The single reach number used for aggregation in summary stats.
 // Returns null for platforms where we only have engagement (Reddit, Instagram)
 // since upvotes/likes are not the same as reach.

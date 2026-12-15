@@ -1,3 +1,4 @@
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
     // Fetch coverage items
     let covQuery = supabase
       .from('coverage_items')
-      .select('id, title, url, publish_date, coverage_type, sentiment, monthly_unique_visitors, review_score, campaign_section, campaign_id, is_original, duplicate_group_id, outlet:outlets(id, name, tier, monthly_unique_visitors), game:games(id, name), campaign:coverage_campaigns(id, name)')
+      .select('id, title, url, publish_date, coverage_type, sentiment, source_type, source_metadata, monthly_unique_visitors, review_score, campaign_section, campaign_id, is_original, duplicate_group_id, outlet:outlets(id, name, tier, monthly_unique_visitors), game:games(id, name), campaign:coverage_campaigns(id, name)')
       .in('approval_status', ['auto_approved', 'manually_approved'])
       .order('publish_date', { ascending: true })
       .limit(2000)
@@ -78,7 +79,13 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      coverage: covResult.data || [],
+      coverage: (covResult.data || []).map(row => {
+        const { source_type, source_metadata, ...item } = row as Record<string, unknown>
+        const views = youtubeReach({ source_type, source_metadata })
+        if (views === null) return item
+        const outlet = item.outlet as Record<string, unknown> | null
+        return { ...item, monthly_unique_visitors: views, outlet: outlet && { ...outlet, monthly_unique_visitors: views } }
+      }),
       sales: salesData,
       campaigns: campaignsResult.data || [],
     })

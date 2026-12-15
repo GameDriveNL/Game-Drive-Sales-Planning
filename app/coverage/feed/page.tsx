@@ -1,5 +1,6 @@
 'use client'
 
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
@@ -1083,7 +1084,7 @@ export default function CoverageFeedPage() {
                             </div>
                           </td>
                           <td style={{ padding: '8px 12px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#1e293b' }}>
-                            {formatNumber(item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors)}
+                            {formatNumber(youtubeReach(item) || item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors)}
                             {item.source_metadata?.sullygnome_hours_watched != null && (
                               <div style={{ fontSize: '10px', color: '#7c3aed', marginTop: '1px' }}>
                                 {Number(item.source_metadata.sullygnome_hours_watched).toLocaleString()} hrs watched
