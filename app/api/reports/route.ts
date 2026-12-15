@@ -7,6 +7,59 @@ function getSupabase() {
   return getServerSupabase()
 }
 
+// PostgREST returns at most 1,000 rows per request whatever .limit() says, so
+// anything that is counted or summed here has to be read page by page.
+const PAGE_ROWS = 1000
+async function fetchAllRows<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
+): Promise<T[]> {
+  const rows: T[] = []
+  for (let from = 0; from < 100_000; from += PAGE_ROWS) {
+    const { data, error } = await page(from, from + PAGE_ROWS - 1)
+    if (error) throw error
+    rows.push(...(data || []))
+    if (!data || data.length < PAGE_ROWS) break
+  }
+  return rows
+}
+
+const SOCIAL_SOURCE_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
+const ITEMS_SHOWN = 50
+
+function coverageTotals(items: Record<string, unknown>[]) {
+  let reach = 0, views = 0, scoreSum = 0, scored = 0
+  const tiers: Record<string, number> = {}
+  const types: Record<string, number> = {}
+  const territories: Record<string, number> = {}
+  for (const item of items) {
+    const outlet = item.outlet as Record<string, unknown> | null
+    const r = (item.display_visitors as number | null) || 0
+    reach += r
+    views += SOCIAL_SOURCE_TYPES.has((item.source_type as string | null) || '') ? r : Math.round(r * 0.02)
+    if (item.review_score) {
+      scoreSum += Number(item.review_score)
+      scored++
+    }
+    const tier = String(outlet?.tier || 'untiered')
+    tiers[tier] = (tiers[tier] || 0) + 1
+    const type = String(item.coverage_type || 'article')
+    types[type] = (types[type] || 0) + 1
+    const territory = String(item.territory || 'Unknown')
+    territories[territory] = (territories[territory] || 0) + 1
+  }
+  const sorted = (m: Record<string, number>) =>
+    Object.entries(m).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value }))
+  return {
+    total_pieces: items.length,
+    total_audience_reach: reach,
+    estimated_views: views,
+    avg_review_score: scored > 0 ? Math.round((scoreSum / scored) * 10) / 10 : null,
+    tier_breakdown: sorted(tiers),
+    type_breakdown: sorted(types),
+    territory_breakdown: sorted(territories),
+  }
+}
+
 // GET /api/reports — Fetch combined sales + coverage data for a client report
 export async function GET(request: NextRequest) {
   const supabase = getSupabase()
@@ -45,11 +98,21 @@ export async function GET(request: NextRequest) {
     // the same grouping/summing as a single query in Postgres instead.
     if (wantsSales) {
       tasks.push((async () => {
-        const { data, error } = await supabase.rpc('get_sales_report_summary', {
+        const range = {
           p_client_id: clientId,
           p_date_from: dateFrom || null,
           p_date_to: dateTo || null,
-        })
+        }
+        let response
+        if (gameId) {
+          // A game's sales are those of its products: base game, DLC, editions, soundtrack
+          const { data: names, error: namesError } = await supabase.rpc('get_game_product_names', { ...range, p_game_id: gameId })
+          if (namesError) throw namesError
+          response = await supabase.rpc('get_sales_report_summary_for_products', { ...range, p_product_names: names || [] })
+        } else {
+          response = await supabase.rpc('get_sales_report_summary', range)
+        }
+        const { data, error } = response
         if (error) throw error
 
         const summary = (data || {}) as {
@@ -89,39 +152,30 @@ export async function GET(request: NextRequest) {
     // --- Coverage data ---
     if (wantsCoverage) {
       tasks.push((async () => {
-        let covQuery = supabase
-          .from('coverage_items')
-          .select(`
-            id, title, url, publish_date, territory, coverage_type,
-            monthly_unique_visitors, review_score, quotes, sentiment,
-            approval_status, campaign_section, discovered_at, source_type, source_metadata,
-            outlet:outlets(id, name, domain, tier, monthly_unique_visitors),
-            game:games(id, name),
-            campaign:coverage_campaigns(id, name)
-          `)
-          .eq('client_id', clientId)
-          .in('approval_status', ['auto_approved', 'manually_approved'])
-          .order('publish_date', { ascending: false })
+        const items = await fetchAllRows((from, to) => {
+          let q = supabase
+            .from('coverage_items')
+            .select(`
+              id, title, url, publish_date, territory, coverage_type,
+              monthly_unique_visitors, review_score, quotes, sentiment,
+              approval_status, campaign_section, discovered_at, source_type, source_metadata,
+              outlet:outlets(id, name, domain, tier, monthly_unique_visitors),
+              game:games(id, name),
+              campaign:coverage_campaigns(id, name)
+            `)
+            .eq('client_id', clientId)
+            .in('approval_status', ['auto_approved', 'manually_approved'])
+            .order('publish_date', { ascending: false })
+            .order('id', { ascending: true })
 
-        if (gameId) covQuery = covQuery.eq('game_id', gameId)
-        // GD-001: YouTube items from Apify often have null publish_date.
-        // Fall back to discovered_at for null-date items so they're not silently excluded.
-        if (dateFrom) covQuery = covQuery.or(`publish_date.gte.${dateFrom},and(publish_date.is.null,discovered_at.gte.${dateFrom})`)
-        if (dateTo) covQuery = covQuery.or(`publish_date.lte.${dateTo},and(publish_date.is.null,discovered_at.lte.${dateTo})`)
+          if (gameId) q = q.eq('game_id', gameId)
+          // GD-001: YouTube items from Apify often have null publish_date.
+          // Fall back to discovered_at for null-date items so they're not silently excluded.
+          if (dateFrom) q = q.or(`publish_date.gte.${dateFrom},and(publish_date.is.null,discovered_at.gte.${dateFrom})`)
+          if (dateTo) q = q.or(`publish_date.lte.${dateTo},and(publish_date.is.null,discovered_at.lte.${dateTo})`)
+          return q.range(from, to)
+        })
 
-        const { data: covData, error: covError } = await covQuery.limit(5000)
-        if (covError) throw covError
-
-        const SOCIAL_SOURCE_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
-
-        const items = covData || []
-        let totalReach = 0
-        let estimatedViews = 0
-        let totalScoreSum = 0
-        let scoredCount = 0
-        const tierBreakdown: Record<string, number> = {}
-        const typeBreakdown: Record<string, number> = {}
-        const territoryBreakdown: Record<string, number> = {}
         const topOutlets: Record<string, { name: string; count: number; tier: string; visitors: number }> = {}
 
         // Enrich items with display_metrics before returning
@@ -135,26 +189,16 @@ export async function GET(request: NextRequest) {
           return { ...i, display_metrics, display_visitors } as Record<string, unknown>
         })
 
+        const publishDates: Record<string, number> = {}
         for (const item of enrichedItems) {
           const outlet = item.outlet as Record<string, unknown> | null
           const sourceType = (item.source_type as string | null) || ''
           const reach = (item.display_visitors as number | null) || 0
-          totalReach += reach
-          estimatedViews += SOCIAL_SOURCE_TYPES.has(sourceType) ? reach : Math.round(reach * 0.02)
 
-          if (item.review_score) {
-            totalScoreSum += Number(item.review_score)
-            scoredCount++
+          if (item.publish_date) {
+            const day = String(item.publish_date).split('T')[0]
+            publishDates[day] = (publishDates[day] || 0) + 1
           }
-
-          const tier = String(outlet?.tier || 'untiered')
-          tierBreakdown[tier] = (tierBreakdown[tier] || 0) + 1
-
-          const covType = String(item.coverage_type || 'article')
-          typeBreakdown[covType] = (typeBreakdown[covType] || 0) + 1
-
-          const territory = String(item.territory || 'Unknown')
-          territoryBreakdown[territory] = (territoryBreakdown[territory] || 0) + 1
 
           if (outlet) {
             const outletId = String(outlet.id)
@@ -190,16 +234,19 @@ export async function GET(request: NextRequest) {
           }
         }
 
+        const press = enrichedItems.filter(i => !SOCIAL_SOURCE_TYPES.has((i.source_type as string | null) || ''))
+        const social = enrichedItems.filter(i => SOCIAL_SOURCE_TYPES.has((i.source_type as string | null) || ''))
+
+        // Totals count every piece; only the lists of items are cut to the newest few
         result.coverage = {
-          total_pieces: items.length,
-          total_audience_reach: totalReach,
-          estimated_views: estimatedViews,
-          avg_review_score: scoredCount > 0 ? Math.round((totalScoreSum / scoredCount) * 10) / 10 : null,
-          tier_breakdown: Object.entries(tierBreakdown).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
-          type_breakdown: Object.entries(typeBreakdown).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
-          territory_breakdown: Object.entries(territoryBreakdown).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
+          ...coverageTotals(enrichedItems),
           top_outlets: Object.values(topOutlets).sort((a, b) => b.count - a.count).slice(0, 15),
-          items: section === 'pr_coverage' ? enrichedItems : enrichedItems.slice(0, 50),
+          items: section === 'pr_coverage' ? enrichedItems : enrichedItems.slice(0, ITEMS_SHOWN),
+          publish_dates: publishDates,
+          by_filter: {
+            press: { ...coverageTotals(press), items: press.slice(0, ITEMS_SHOWN) },
+            social: { ...coverageTotals(social), items: social.slice(0, ITEMS_SHOWN) },
+          },
         }
       })())
     }
@@ -209,22 +256,21 @@ export async function GET(request: NextRequest) {
       tasks.push((async () => {
         const socialTypes = ['twitter', 'tiktok', 'instagram', 'youtube', 'twitch', 'reddit']
 
-        let socialQuery = supabase
-          .from('coverage_items')
-          .select('id, title, url, publish_date, source_type, coverage_type, monthly_unique_visitors, sentiment, source_metadata, outlet:outlets(name, domain, tier)')
-          .eq('client_id', clientId)
-          .in('source_type', socialTypes)
-          .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
-          .order('discovered_at', { ascending: false })
+        const socialItems = await fetchAllRows((from, to) => {
+          let q = supabase
+            .from('coverage_items')
+            .select('id, title, url, publish_date, source_type, coverage_type, monthly_unique_visitors, sentiment, source_metadata, outlet:outlets(name, domain, tier)')
+            .eq('client_id', clientId)
+            .in('source_type', socialTypes)
+            .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
+            .order('discovered_at', { ascending: false })
+            .order('id', { ascending: true })
 
-        if (gameId) socialQuery = socialQuery.eq('game_id', gameId)
-        if (dateFrom) socialQuery = socialQuery.or(`publish_date.gte.${dateFrom},and(publish_date.is.null,discovered_at.gte.${dateFrom})`)
-        if (dateTo) socialQuery = socialQuery.or(`publish_date.lte.${dateTo},and(publish_date.is.null,discovered_at.lte.${dateTo})`)
-
-        const { data: socialData, error: socialError } = await socialQuery.limit(5000)
-        if (socialError) throw socialError
-
-        const socialItems = socialData || []
+          if (gameId) q = q.eq('game_id', gameId)
+          if (dateFrom) q = q.or(`publish_date.gte.${dateFrom},and(publish_date.is.null,discovered_at.gte.${dateFrom})`)
+          if (dateTo) q = q.or(`publish_date.lte.${dateTo},and(publish_date.is.null,discovered_at.lte.${dateTo})`)
+          return q.range(from, to)
+        })
 
         // Aggregate by platform
         const platformStats: Record<string, {
@@ -359,20 +405,19 @@ export async function GET(request: NextRequest) {
     // --- Twitch Analytics (SullyGnome enriched data) ---
     if (wantsTwitch) {
       tasks.push((async () => {
-        let twitchQuery = supabase
-          .from('coverage_items')
-          .select('id, title, url, source_type, source_metadata, monthly_unique_visitors, outlet:outlets(name, domain)')
-          .eq('client_id', clientId)
-          .eq('source_type', 'twitch')
-          .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
-          .order('discovered_at', { ascending: false })
+        const twitchItems = await fetchAllRows((from, to) => {
+          let q = supabase
+            .from('coverage_items')
+            .select('id, title, url, source_type, source_metadata, monthly_unique_visitors, outlet:outlets(name, domain)')
+            .eq('client_id', clientId)
+            .eq('source_type', 'twitch')
+            .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
+            .order('discovered_at', { ascending: false })
+            .order('id', { ascending: true })
 
-        if (gameId) twitchQuery = twitchQuery.eq('game_id', gameId)
-
-        const { data: twitchData, error: twitchError } = await twitchQuery.limit(5000)
-        if (twitchError) throw twitchError
-
-        const twitchItems = twitchData || []
+          if (gameId) q = q.eq('game_id', gameId)
+          return q.range(from, to)
+        })
         let totalStreamers = 0
         let enrichedCount = 0
         let totalHoursWatched = 0
@@ -463,16 +508,18 @@ export async function GET(request: NextRequest) {
 
         if (gamesForWl.length > 0) {
           const gameIds = gamesForWl.map(g => g.id)
-          let wlQuery = supabase
-            .from('steam_wishlists')
-            .select('date, additions, deletions, purchases_and_activations, gifts, game_id')
-            .in('game_id', gameIds)
-            .order('date', { ascending: true })
+          const wlRows = await fetchAllRows((from, to) => {
+            let q = supabase
+              .from('steam_wishlists')
+              .select('date, additions, deletions, purchases_and_activations, gifts, game_id')
+              .in('game_id', gameIds)
+              .order('date', { ascending: true })
+              .order('game_id', { ascending: true })
 
-          if (dateFrom) wlQuery = wlQuery.gte('date', dateFrom)
-          if (dateTo) wlQuery = wlQuery.lte('date', dateTo)
-
-          const { data: wlRows } = await wlQuery
+            if (dateFrom) q = q.gte('date', dateFrom)
+            if (dateTo) q = q.lte('date', dateTo)
+            return q.range(from, to)
+          })
 
           if (wlRows && wlRows.length > 0) {
             let totalAdditions = 0

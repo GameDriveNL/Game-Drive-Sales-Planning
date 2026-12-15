@@ -29,13 +29,6 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Resolve game_id → game name so we can filter by product_name in the view
-    let gameNameFilter: string | null = null
-    if (gameId) {
-      const { data: gameRow } = await supabase.from('games').select('name').eq('id', gameId).single()
-      if (gameRow?.name) gameNameFilter = gameRow.name
-    }
-
     // Used to paginate unified_performance_view via sequential OFFSET and
     // aggregate every raw row in JS — the same anti-pattern fixed in
     // get_sales_report_summary (see add_sales_report_summary_rpc.sql):
@@ -43,19 +36,29 @@ export async function GET(request: NextRequest) {
     // of rows (e.g. 138k+ for tobspr Games) never finished for "All Time".
     // get_sales_data_table (add_sales_data_table_rpc.sql) does the same
     // GROUP BY in one pass in Postgres instead.
-    const { data: tableData, error: tableError } = await supabase.rpc('get_sales_data_table', {
+    const range = {
       p_client_id: clientId,
       p_date_from: dateFrom || null,
       p_date_to: dateTo || null,
-      // gameNameFilter and filterProduct both narrow to a single product_name
-      // in the original query (`.eq('product_name', ...)` applied twice when
-      // both were set, which is just a redundant equal-value filter) — the
-      // RPC only takes one product_name param, so prefer whichever is set.
-      p_product_name: gameNameFilter || filterProduct || null,
+    }
+    const args = {
+      ...range,
+      p_product_name: filterProduct || null,
       p_platform: filterPlatform || null,
       p_country_code: filterCountry || null,
       p_drill: drillLevel,
-    })
+    }
+    let response
+    if (gameId) {
+      // A game is all of its products (DLC and editions too), not the one product
+      // that happens to share its name
+      const { data: names, error: namesError } = await supabase.rpc('get_game_product_names', { ...range, p_game_id: gameId })
+      if (namesError) throw namesError
+      response = await supabase.rpc('get_sales_data_table_for_products', { ...args, p_product_names: names || [] })
+    } else {
+      response = await supabase.rpc('get_sales_data_table', args)
+    }
+    const { data: tableData, error: tableError } = response
     if (tableError) throw tableError
 
     const summary = (tableData || {}) as {

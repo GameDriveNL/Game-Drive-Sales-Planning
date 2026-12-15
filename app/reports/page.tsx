@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import PptxGenJS from 'pptxgenjs'
@@ -21,11 +21,17 @@ interface SalesData {
   daily_revenue: { date: string; value: number }[]
 }
 
-interface CoverageData {
+interface CoverageTotals {
   total_pieces: number; total_audience_reach: number; estimated_views: number
   avg_review_score: number | null; tier_breakdown: NameValue[]
   type_breakdown: NameValue[]; territory_breakdown: NameValue[]
-  top_outlets: OutletSummary[]; items: CoverageItem[]
+  items: CoverageItem[]
+}
+
+interface CoverageData extends CoverageTotals {
+  top_outlets: OutletSummary[]
+  publish_dates: Record<string, number>
+  by_filter: { press: CoverageTotals; social: CoverageTotals }
 }
 
 interface SocialPlatformStats {
@@ -185,8 +191,17 @@ export default function ReportsPage() {
     })
   }, [selectedClient, supabase])
 
+  // What the report on screen was loaded for. When the filters no longer match,
+  // the report is hidden so one game's numbers never sit under another game's name.
+  const filterKey = [selectedClient, selectedGame, datePreset, datePreset === 'custom' ? dateFrom : '', datePreset === 'custom' ? dateTo : ''].join('|')
+  const [loadedKey, setLoadedKey] = useState('')
+  const reportRequest = useRef(0)
+  const stale = !!reportData && loadedKey !== filterKey
+
   const fetchReport = useCallback(async () => {
     if (!selectedClient) return
+    // Only the newest request may fill the page; a slow earlier one is dropped
+    const request = ++reportRequest.current
     setLoading(true)
     try {
       const range = datePreset === 'custom' ? { from: dateFrom, to: dateTo } : getDateRange(datePreset)
@@ -198,8 +213,12 @@ export default function ReportsPage() {
       const res = await fetch(`/api/reports?${params}`)
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
+      if (request !== reportRequest.current) return
 
       setReportData(data)
+      setLoadedKey(filterKey)
+      setShareUrl(null)
+      setManualSocialStats({})
       // Populate annotations from fetched data
       const annMap: Record<string, string> = {}
       for (const ann of (data.annotations || [])) {
@@ -212,9 +231,16 @@ export default function ReportsPage() {
     } catch (err) {
       console.error('Failed to fetch report:', err)
     } finally {
-      setLoading(false)
+      if (request === reportRequest.current) setLoading(false)
     }
-  }, [selectedClient, selectedGame, datePreset, dateFrom, dateTo])
+  }, [selectedClient, selectedGame, datePreset, dateFrom, dateTo, filterKey])
+
+  // Once a report is open, changing the client, game or period loads the new one.
+  // Custom dates wait for the button, as they are typed in two steps.
+  useEffect(() => {
+    if (!loadedKey || !selectedClient || loadedKey === filterKey || datePreset === 'custom') return
+    fetchReport()
+  }, [filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const generateShareLink = async () => {
     if (!selectedClient || !reportData) return
@@ -294,8 +320,10 @@ export default function ReportsPage() {
     }
   }
 
+  const tableRequest = useRef(0)
   const fetchDataTable = useCallback(async (overridePage?: number) => {
     if (!selectedClient) return
+    const request = ++tableRequest.current
     setDtLoading(true)
     try {
       const range = datePreset === 'custom' ? { from: dateFrom, to: dateTo } : getDateRange(datePreset)
@@ -311,11 +339,13 @@ export default function ReportsPage() {
       const res = await fetch(`/api/reports/data-table?${params}`)
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
+      if (request !== tableRequest.current) return
       setDtData(data)
     } catch (err) {
       console.error('Failed to fetch data table:', err)
+      if (request === tableRequest.current) setDtData(null)
     } finally {
-      setDtLoading(false)
+      if (request === tableRequest.current) setDtLoading(false)
     }
   }, [selectedClient, selectedGame, datePreset, dateFrom, dateTo, dtDrill, dtPage, dtPageSize, dtSortBy, dtSortDir, dtFilterProduct, dtFilterPlatform, dtFilterCountry, dtSearch])
 
@@ -325,6 +355,14 @@ export default function ReportsPage() {
       fetchDataTable()
     }
   }, [activeTab, fetchDataTable, selectedClient])
+
+  // Product and country filters belong to the previous game, so they do not carry over
+  const resetTableFilters = () => {
+    setDtFilterProduct('')
+    setDtFilterPlatform('')
+    setDtFilterCountry('')
+    setDtPage(1)
+  }
 
   const handleDtSort = (col: string) => {
     if (dtSortBy === col) {
@@ -729,39 +767,9 @@ ${social && social.total_posts > 0 ? `
   const sales = reportData?.sales
   const cov = reportData?.coverage
 
-  const SOCIAL_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
-  const filteredCovItems = cov ? (
-    coverageFilter === 'all' ? cov.items
-    : coverageFilter === 'press' ? cov.items.filter(i => !SOCIAL_TYPES.has(i.source_type || ''))
-    : cov.items.filter(i => SOCIAL_TYPES.has(i.source_type || ''))
-  ) : []
-  const filteredCovStats = cov ? (() => {
-    const tierMap: Record<string, number> = {}
-    const typeMap: Record<string, number> = {}
-    const terrMap: Record<string, number> = {}
-    for (const i of filteredCovItems) {
-      const tier = (i.outlet as unknown as Record<string, string>)?.tier || 'untiered'
-      tierMap[tier] = (tierMap[tier] || 0) + 1
-      const covType = i.coverage_type || 'article'
-      typeMap[covType] = (typeMap[covType] || 0) + 1
-      const terr = i.territory || 'Unknown'
-      terrMap[terr] = (terrMap[terr] || 0) + 1
-    }
-    const sortEntries = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value }))
-    const scored = filteredCovItems.filter(i => i.review_score != null)
-    return {
-      total_pieces: filteredCovItems.length,
-      total_audience_reach: filteredCovItems.reduce((s, i) => s + (i.display_visitors || 0), 0),
-      estimated_views: filteredCovItems.reduce((s, i) => {
-        const r = i.display_visitors || 0
-        return s + (SOCIAL_TYPES.has(i.source_type || '') ? r : Math.round(r * 0.02))
-      }, 0),
-      avg_review_score: scored.length > 0 ? Math.round((scored.reduce((s, i) => s + i.review_score!, 0) / scored.length) * 10) / 10 : null,
-      tier_breakdown: sortEntries(tierMap),
-      type_breakdown: sortEntries(typeMap),
-      territory_breakdown: sortEntries(terrMap).slice(0, 8),
-    }
-  })() : null
+  // Totals come from the server, which counts every piece; `items` is only the newest 50
+  const filteredCovStats: CoverageTotals | null = cov ? (coverageFilter === 'all' ? cov : cov.by_filter[coverageFilter]) : null
+  const filteredCovItems = filteredCovStats?.items ?? []
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
@@ -778,14 +786,14 @@ ${social && social.total_posts > 0 ? `
         <div style={filterRow}>
           <div>
             <label style={labelStyle}>Client</label>
-            <select style={selectStyle} value={selectedClient} onChange={e => { setSelectedClient(e.target.value); setSelectedGame('') }}>
+            <select style={selectStyle} value={selectedClient} onChange={e => { setSelectedClient(e.target.value); setSelectedGame(''); resetTableFilters() }}>
               <option value="">Select Client...</option>
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
           <div>
             <label style={labelStyle}>Game (optional)</label>
-            <select style={selectStyle} value={selectedGame} onChange={e => setSelectedGame(e.target.value)}>
+            <select style={selectStyle} value={selectedGame} onChange={e => { setSelectedGame(e.target.value); resetTableFilters() }}>
               <option value="">All Games</option>
               {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
@@ -812,7 +820,7 @@ ${social && social.total_posts > 0 ? `
             <button style={{ ...btnPrimary, opacity: loading || !selectedClient ? 0.6 : 1 }} onClick={fetchReport} disabled={loading || !selectedClient}>
               {loading ? 'Loading...' : 'Generate Report'}
             </button>
-            {reportData && (
+            {reportData && !stale && (
               <>
                 <button style={btnOutline} onClick={() => setShowExportModal(true)}>Export Report</button>
                 <button
@@ -859,8 +867,20 @@ ${social && social.total_posts > 0 ? `
         </div>
       )}
 
+      {stale && (
+        <div style={{ ...cardStyle, textAlign: 'center', color: '#64748b', padding: '48px' }}>
+          {loading ? 'Loading the report...' : 'Click Generate Report to see the report for these filters.'}
+        </div>
+      )}
+
+      {reportData && !stale && reportData.game && sales && sales.total_rows === 0 && (
+        <div style={{ padding: '12px 16px', borderRadius: '10px', marginBottom: '16px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#78350f', fontSize: '13px' }}>
+          No sales were found for {reportData.game.name} in this period. If the game did sell, check its Steam App ID in Settings, as that is how sales are matched to a game.
+        </div>
+      )}
+
       {/* Tabs */}
-      {reportData && (
+      {reportData && !stale && (
         <>
           <div style={tabBar}>
             {TABS.map(tab => (
@@ -932,16 +952,8 @@ ${social && social.total_posts > 0 ? `
                 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
                 const ticks = [0, 0.25, 0.5, 0.75, 1]
 
-                // Build PR coverage date map for chart markers
-                const coverageDates: Record<string, number> = {}
-                if (cov) {
-                  for (const item of cov.items) {
-                    if (item.publish_date) {
-                      const d = String(item.publish_date).split('T')[0]
-                      coverageDates[d] = (coverageDates[d] || 0) + 1
-                    }
-                  }
-                }
+                // PR coverage pieces per day, for chart markers
+                const coverageDates: Record<string, number> = cov?.publish_dates || {}
                 const hasPR = Object.keys(coverageDates).length > 0
 
                 // Build event-annotation date map (sale start, trailer release, etc.)
@@ -1381,7 +1393,7 @@ ${social && social.total_posts > 0 ? `
                 </div>
                 <div style={breakCard}>
                   <div style={breakTitle}>By Territory</div>
-                  {(filteredCovStats?.territory_breakdown ?? []).map(t => (
+                  {(filteredCovStats?.territory_breakdown ?? []).slice(0, 8).map(t => (
                     <div key={t.name} style={breakItem}>
                       <span style={{ color: '#475569' }}>{t.name}</span>
                       <span style={{ fontWeight: 600, color: '#1e293b' }}>{t.value}</span>
@@ -1420,7 +1432,7 @@ ${social && social.total_posts > 0 ? `
               {/* Coverage items table */}
               {filteredCovItems.length > 0 && (
                 <div style={cardStyle}>
-                  <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#334155', marginBottom: '12px' }}>Coverage Items ({filteredCovItems.length}{coverageFilter !== 'all' ? ` of ${cov.items.length}` : ''})</h3>
+                  <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#334155', marginBottom: '12px' }}>Coverage Items ({filteredCovStats && filteredCovStats.total_pieces > filteredCovItems.length ? `newest ${filteredCovItems.length} of ${formatNumber(filteredCovStats.total_pieces)}` : filteredCovItems.length})</h3>
                   <div style={{ overflowX: 'auto' }}>
                     <table style={tableStyle}>
                       <thead>
@@ -1933,7 +1945,7 @@ ${social && social.total_posts > 0 ? `
       )}
 
       {/* Export Modal */}
-      {showExportModal && reportData && (
+      {showExportModal && reportData && !stale && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowExportModal(false)}>
           <div style={{ background: '#fff', borderRadius: '12px', padding: '32px', width: '480px', maxWidth: '90vw', boxShadow: '0 20px 60px rgba(0,0,0,0.2)' }} onClick={e => e.stopPropagation()}>
             <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>Export Report</h2>
