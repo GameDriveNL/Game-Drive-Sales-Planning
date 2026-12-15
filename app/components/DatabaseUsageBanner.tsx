@@ -23,6 +23,14 @@ export default function DatabaseUsageBanner() {
   const bannerRef = useRef<HTMLDivElement>(null)
   const onLogin = pathname === '/login' || pathname?.startsWith('/auth')
 
+  // The banner appears after the page has loaded. Without this the browser keeps the content
+  // where it was by scrolling down by the banner's height, which hides the banner itself.
+  useEffect(() => {
+    const root = document.documentElement
+    root.style.overflowAnchor = 'none'
+    return () => { root.style.overflowAnchor = '' }
+  }, [])
+
   useEffect(() => {
     if (onLogin) return
     setDismissed(sessionStorage.getItem(DISMISSED) === 'true')
