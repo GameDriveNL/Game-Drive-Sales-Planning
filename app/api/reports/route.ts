@@ -107,6 +107,9 @@ function coverageTotals(items: Record<string, unknown>[]) {
 }
 
 // GET /api/reports — Fetch combined sales + coverage data for a client report
+// A long report for a big client takes a while
+export const maxDuration = 60
+
 export async function GET(request: NextRequest) {
   const supabase = getSupabase()
   const { searchParams } = new URL(request.url)
@@ -129,7 +132,7 @@ export async function GET(request: NextRequest) {
     // write their own key on `result`), so they're run concurrently instead of one
     // after another — the route's total latency used to be the sum of every
     // section's query time, now it's the slowest single section.
-    const tasks: Promise<void>[] = []
+    const tasks: (() => Promise<void>)[] = []
 
     const wantsSales = !section || section === 'summary' || section === 'sales'
     const wantsCoverage = !section || section === 'summary' || section === 'pr_coverage'
@@ -145,7 +148,7 @@ export async function GET(request: NextRequest) {
     // get_sales_report_summary (migration add_sales_report_summary_rpc.sql) does
     // the same grouping/summing as a single query in Postgres instead.
     if (wantsSales) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         const range = {
           p_client_id: clientId,
           p_date_from: dateFrom || null,
@@ -194,12 +197,12 @@ export async function GET(request: NextRequest) {
           product_units: summary.product_units || [],
           daily_revenue: summary.daily_revenue || [],
         }
-      })())
+      })
     }
 
     // --- Coverage data ---
     if (wantsCoverage) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         const items = await fetchAllRows((from, to) => {
           let q = supabase
             .from('coverage_items')
@@ -301,12 +304,12 @@ export async function GET(request: NextRequest) {
             social: { ...coverageTotals(social), items: social.slice(0, ITEMS_SHOWN) },
           },
         }
-      })())
+      })
     }
 
     // --- Social media data (from coverage_items with social source_types) ---
     if (wantsSocial) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         const socialTypes = ['twitter', 'tiktok', 'instagram', 'youtube', 'twitch', 'reddit']
 
         const socialItems = await fetchAllRows((from, to) => {
@@ -452,12 +455,12 @@ export async function GET(request: NextRequest) {
           top_posts: allPosts.slice(0, 10),
           worst_posts: allPosts.slice(-5).reverse(),
         }
-      })())
+      })
     }
 
     // --- Twitch Analytics (SullyGnome enriched data) ---
     if (wantsTwitch) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         const twitchItems = await fetchAllRows((from, to) => {
           let q = supabase
             .from('coverage_items')
@@ -543,12 +546,12 @@ export async function GET(request: NextRequest) {
           top_streamers_by_avg_viewers: [...streamers].sort((a, b) => b.avg_viewers - a.avg_viewers).slice(0, 10),
           top_streamers_by_peak: [...streamers].sort((a, b) => b.peak_viewers - a.peak_viewers).slice(0, 5),
         }
-      })())
+      })
     }
 
     // --- Wishlist data (from steam_wishlists) ---
     if (wantsSales) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         // Resolve game_ids for this client (optionally filtered to a specific game)
         let gamesForWl: { id: string; name: string }[] = []
         if (gameId) {
@@ -627,11 +630,11 @@ export async function GET(request: NextRequest) {
             }
           }
         }
-      })())
+      })
     }
 
     // --- Annotations ---
-    tasks.push((async () => {
+    tasks.push(async () => {
       let annQuery = supabase
         .from('report_annotations')
         .select('*')
@@ -641,14 +644,14 @@ export async function GET(request: NextRequest) {
 
       const { data: annotations } = await annQuery
       result.annotations = annotations || []
-    })())
+    })
 
     // --- Event annotations (sale start, trailer release, etc. — distinct from the
     // free-text editorial notes above, which share the confusingly similar name
     // "annotations" but live in the same report_annotations table under different
     // columns). These come from pr_annotations, shown on the Revenue Over Period
     // chart. See feedback card de5900a8. ---
-    tasks.push((async () => {
+    tasks.push(async () => {
       let eventAnnQuery = supabase
         .from('pr_annotations')
         .select('id, game_id, event_type, event_date, outlet_or_source, notes')
@@ -682,10 +685,10 @@ export async function GET(request: NextRequest) {
           platform: a.platform
         }))
       ]
-    })())
+    })
 
     // --- Client & game info ---
-    tasks.push((async () => {
+    tasks.push(async () => {
       const { data: clientData } = await supabase
         .from('clients')
         .select('id, name')
@@ -702,12 +705,12 @@ export async function GET(request: NextRequest) {
           .single()
         result.game = gameData
       }
-    })())
+    })
 
     // For an All Games report: which games the client has, and which app each product sells under
     let perGame: { games: { id: string; name: string; steam_app_id: string | null }[]; appIds: Record<string, string | null> } | null = null
     if (!gameId && !section) {
-      tasks.push((async () => {
+      tasks.push(async () => {
         const { data: games } = await supabase.from('games').select('id, name, steam_app_id').eq('client_id', clientId)
         if (!games || games.length < 2) return
         const { data: appIds, error } = await supabase.rpc('get_client_product_app_ids', {
@@ -716,10 +719,17 @@ export async function GET(request: NextRequest) {
         // The split is an extra: the report still loads without it
         if (error) { console.error('per game split failed:', error.message); return }
         perGame = { games, appIds: (appIds || {}) as Record<string, string | null> }
-      })())
+      })
     }
 
-    await Promise.all(tasks)
+    // Over a short period everything runs at once. Over a long one the sections are
+    // heavy enough that running them all together pushes a big client's queries past
+    // the statement timeout, so only two run at a time.
+    const days = dateFrom && dateTo ? (Date.parse(dateTo) - Date.parse(dateFrom)) / 86400000 : Infinity
+    const queue = [...tasks]
+    await Promise.all(Array.from({ length: days > 120 ? 2 : tasks.length }, async () => {
+      for (let task = queue.shift(); task; task = queue.shift()) await task()
+    }))
 
     if (perGame) {
       const { games, appIds } = perGame as { games: { id: string; name: string; steam_app_id: string | null }[]; appIds: Record<string, string | null> }

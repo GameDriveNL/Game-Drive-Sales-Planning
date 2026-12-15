@@ -205,6 +205,7 @@ export default function ReportsPage() {
   // the report is hidden so one game's numbers never sit under another game's name.
   const filterKey = [selectedClient, selectedGame, datePreset, datePreset === 'custom' ? dateFrom : '', datePreset === 'custom' ? dateTo : ''].join('|')
   const [loadedKey, setLoadedKey] = useState('')
+  const [loadError, setLoadError] = useState(false)
   const reportRequest = useRef(0)
   const stale = !!reportData && loadedKey !== filterKey
 
@@ -213,6 +214,7 @@ export default function ReportsPage() {
     // Only the newest request may fill the page; a slow earlier one is dropped
     const request = ++reportRequest.current
     setLoading(true)
+    setLoadError(false)
     try {
       const range = datePreset === 'custom' ? { from: dateFrom, to: dateTo } : getDateRange(datePreset)
       const params = new URLSearchParams({ client_id: selectedClient })
@@ -240,6 +242,7 @@ export default function ReportsPage() {
       setAnnotations(annMap)
     } catch (err) {
       console.error('Failed to fetch report:', err)
+      if (request === reportRequest.current) setLoadError(true)
     } finally {
       if (request === reportRequest.current) setLoading(false)
     }
@@ -949,6 +952,12 @@ ${social && social.total_posts > 0 ? `
       {shareError && (
         <div style={{ padding: '10px 14px', borderRadius: '8px', marginBottom: '12px', backgroundColor: '#fee2e2', color: '#dc2626', fontSize: '13px' }}>
           {shareError}
+        </div>
+      )}
+
+      {loadError && !loading && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: '8px', marginBottom: '12px', backgroundColor: '#fee2e2', color: '#dc2626', fontSize: '13px' }}>
+          The report could not be loaded. Please try again, or pick a shorter period.
         </div>
       )}
 
