@@ -3239,11 +3239,12 @@ export default function AnalyticsPage() {
                   </option>
                 ))}
               {wishlistGames
-                // Games that already have a product listed above are not "wishlists only"
+                // Games that already have a product listed above are left out. The label says "in this period" because
+                // a game that has launched also lands here when the chosen dates hold no sales (it used to say "wishlists only")
                 .filter(name => !products.some(p => p.startsWith(name)) && !noSalesProducts.some(r => r.product_name === name))
                 .map(name => (
                   <option key={`wishlist-${name}`} value={name}>
-                    {name} (wishlists only)
+                    {name} (wishlists, no sales in this period)
                   </option>
                 ))}
             </select>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import styles from './DatabaseUsageBanner.module.css'
 
@@ -15,6 +15,7 @@ export default function DatabaseUsageBanner() {
   const [usage, setUsage] = useState<Usage | null>(null)
   const [dismissed, setDismissed] = useState(false)
 
+  const bannerRef = useRef<HTMLDivElement>(null)
   const onLogin = pathname === '/login' || pathname?.startsWith('/auth')
 
   useEffect(() => {
@@ -26,11 +27,26 @@ export default function DatabaseUsageBanner() {
       .catch(() => {})
   }, [onLogin])
 
-  if (onLogin || !usage || usage.level === 'ok' || dismissed) return null
+  const visible = !onLogin && !!usage && usage.level !== 'ok' && !dismissed
+
+  // The sidebar is fixed to the top of the window, so it has to move down by
+  // the banner's height or it would cover the banner's left side
+  useEffect(() => {
+    const el = bannerRef.current
+    if (!visible || !el) return
+    const root = document.documentElement
+    const update = () => root.style.setProperty('--gd-banner-height', `${el.offsetHeight}px`)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => { observer.disconnect(); root.style.removeProperty('--gd-banner-height') }
+  }, [visible])
+
+  if (!visible || !usage) return null
 
   const over = usage.level === 'over'
   return (
-    <div className={`${styles.banner} ${over ? styles.over : styles.near}`} role="alert">
+    <div ref={bannerRef} className={`${styles.banner} ${over ? styles.over : styles.near}`} role="alert">
       <span>
         <strong>{over ? 'The database is over its limit.' : 'The database is almost full.'}</strong>{' '}
         {usage.used_mb} MB of {usage.limit_mb} MB used ({usage.percent}%).{' '}
