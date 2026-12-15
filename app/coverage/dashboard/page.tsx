@@ -254,11 +254,12 @@ export default function DashboardPage() {
     [approved]
   )
   // Real views where we have them (YouTube), otherwise ~3% of monthly visitors (industry standard)
-  const estimatedViews = Math.round(approved.reduce((sum, item) => {
+  const itemViews = (item: (typeof approved)[number]) => {
     const meta = (item as { source_metadata?: { views?: unknown } | null }).source_metadata
     const views = (item as { source_type?: string | null }).source_type === 'youtube' ? Number(meta?.views) || 0 : 0
-    return sum + (views || itemReach(item) * 0.03)
-  }, 0))
+    return views || itemReach(item) * 0.03
+  }
+  const estimatedViews = Math.round(approved.reduce((sum, item) => sum + itemViews(item), 0))
   const uniqueOutlets = useMemo(() => {
     const set = new Set<string>()
     approved.forEach(i => { if (i.outlet?.id) set.add(i.outlet.id) })
@@ -476,7 +477,7 @@ export default function DashboardPage() {
             {[
               { label: 'Total Coverage', value: totalCoverage, prev: prevCoverage, icon: '📰' },
               { label: 'Audience Reach', value: totalAudienceReach, prev: prevReach, icon: '👥', format: true },
-              { label: 'Est. Views', value: estimatedViews, prev: prevReach === null ? null : Math.round(prevReach * 0.03), icon: '👁', format: true },
+              { label: 'Est. Views', value: estimatedViews, prev: previousPeriodItems ? Math.round(previousPeriodItems.reduce((sum, i) => sum + itemViews(i), 0)) : null, icon: '👁', format: true },
               { label: 'Unique Outlets', value: uniqueOutlets, prev: null, icon: '🏢' },
               { label: 'Avg Tier', value: averageTier, prev: null, icon: '⭐', isText: true }
             ].map((stat, i) => (
