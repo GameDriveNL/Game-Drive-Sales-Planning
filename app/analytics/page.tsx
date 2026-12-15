@@ -77,6 +77,9 @@ export default function AnalyticsPage() {
   const selectedClient = (scope.ready && scope.clientId) || 'all'
   // Games with wishlist rows for the current filters, including ones with no sales yet
   const [wishlistGames, setWishlistGames] = useState<string[]>([])
+  // Games that sold something in the chosen dates, matched by Steam app id. null until known, so
+  // no game is called "no sales" before we have checked.
+  const [gamesWithSales, setGamesWithSales] = useState<string[] | null>(null)
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
   const chartNotes = useChartAnnotations(selectedClient, { product: selectedProduct })
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all')
@@ -310,6 +313,24 @@ export default function AnalyticsPage() {
     fetchWishlistData()
     return () => { cancelled = true }
   }, [supabase, selectedClient, selectedProduct, dateRange])
+
+  useEffect(() => {
+    setGamesWithSales(null)
+    if (!selectedClient || selectedClient === 'all') return
+    let current = true
+    supabase
+      .rpc('get_game_names_with_sales', {
+        p_client_id: selectedClient,
+        p_date_from: dateRange.start ? dateRange.start.toISOString().split('T')[0] : null,
+        p_date_to: dateRange.end ? dateRange.end.toISOString().split('T')[0] : null,
+      })
+      .then(({ data, error }) => {
+        if (!current) return
+        if (error) console.error('Failed to check which games have sales:', error)
+        else setGamesWithSales((data as string[] | null) || [])
+      })
+    return () => { current = false }
+  }, [supabase, selectedClient, dateRange])
 
   // Fetch proposition breakdown for Proposition Comparison section.
   // Runs after the main data has finished loading (not alongside it): both scan the same big table, and
@@ -3200,6 +3221,7 @@ export default function AnalyticsPage() {
               {wishlistGames
                 // Games that already have a product listed above are left out. The label says "in this period" because
                 // a game that has launched also lands here when the chosen dates hold no sales (it used to say "wishlists only")
+                .filter(name => gamesWithSales !== null && !gamesWithSales.includes(name))
                 .filter(name => !products.some(p => p.startsWith(name)) && !noSalesProducts.some(r => r.product_name === name))
                 .map(name => (
                   <option key={`wishlist-${name}`} value={name}>
