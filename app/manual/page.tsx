@@ -45,7 +45,7 @@ const SECTIONS: Section[] = [
         'PR Coverage: press articles, sources, and PR reports',
         'Reports: client reports in PDF or PowerPoint',
         'Planning: campaign planning timeline',
-        'Forecast: launch revenue forecast',
+        'Forecast: launch revenue forecast from a game\'s Steam wishlists, with its actual first 90 days of sales drawn on top where our sales data goes back to launch',
         'Social Baseline: YouTube CSV analytics',
         'Steam Tags, Banner Preview, Social Tools: store page and social helpers',
         'Feedback: report bugs and ideas',

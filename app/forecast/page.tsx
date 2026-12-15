@@ -1,23 +1,30 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Sidebar } from '../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface WishlistPoint { date: string; total: number; additions: number; deletions: number; conversions: number }
-interface ActualSale { date: string; units: number; revenue: number }
+interface WishlistPoint { date: string; total: number }
+
+type LaunchSales =
+  | { status: 'ok'; launch_date: string; from_release_date: boolean; daily_units: number[] }
+  | { status: 'before_data'; data_from: string }
+  | { status: 'no_sales' | 'no_game' | 'error' }
 
 interface ForecastData {
   wishlist_history: WishlistPoint[]
   current_wishlists: number
+  wishlists_calculated: boolean
+  wishlists_since: string | null
+  has_wishlist_data: boolean
   latest_date: string | null
   earliest_date: string | null
   avg_daily_additions: number
   avg_daily_conversions: number
-  actual_sales: ActualSale[]
+  launch: LaunchSales
 }
 
 interface ClientOption { id: string; name: string }
@@ -34,6 +41,25 @@ function formatNum(v: number): string {
   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`
   if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`
   return v.toFixed(0)
+}
+
+function formatDate(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+function launchNote(launch: LaunchSales | undefined): string {
+  switch (launch?.status) {
+    case 'ok':
+      return `Red dots = units actually sold on Steam (including editions and DLC), counted from ${launch.from_release_date ? 'the release date' : 'launch day'}, ${formatDate(launch.launch_date)}.`
+    case 'before_data':
+      return `No actual sales to compare: this game was already on sale when our sales data begins (${formatDate(launch.data_from)}).`
+    case 'no_sales':
+      return 'No actual sales to compare: we have no paid Steam sales for this game yet.'
+    case 'error':
+      return 'Actual sales could not be loaded. Refresh the page to try again.'
+    default:
+      return 'Shaded band = worst to best case.'
+  }
 }
 
 // Industry standard decay curve: day-1 = full, then taper
@@ -65,14 +91,14 @@ function buildSaleImpactCurve(baseUnits: number, discount: number, dayOffset: nu
 // ─── Mini SVG Chart ───────────────────────────────────────────────────────────
 
 function ForecastChart({ base, best, worst, actual, saleImpact, dayOffset, days = 90 }: {
-  base: number[]; best: number[]; worst: number[]; actual: ActualSale[];
+  base: number[]; best: number[]; worst: number[]; actual: number[];
   saleImpact?: number[]; dayOffset: number; days?: number
 }) {
   const W = 700; const H = 200; const PAD = { top: 12, right: 16, bottom: 36, left: 54 }
   const cW = W - PAD.left - PAD.right
   const cH = H - PAD.top - PAD.bottom
 
-  const actualMax = actual.reduce((m, s) => Math.max(m, s.units), 0)
+  const actualMax = actual.reduce((m, units) => Math.max(m, units), 0)
   const allMax = Math.max(...base, ...best, actualMax, 1)
 
   const xS = (i: number) => (i / (days - 1)) * cW
@@ -81,8 +107,8 @@ function ForecastChart({ base, best, worst, actual, saleImpact, dayOffset, days 
   const toPoly = (vals: number[]) => vals.map((v, i) => `${xS(i)},${yS(v)}`).join(' ')
 
   const actualStartIdx = dayOffset
-  const actualEndIdx = Math.min(dayOffset + actual.length, days)
-  const actualSortedUnits = actual.slice(0, days - dayOffset).map(s => s.units)
+  // One value per day since launch; a day with more returns than sales sits on the axis
+  const actualSortedUnits = actual.slice(0, days - dayOffset).map(units => Math.max(0, units))
 
   return (
     <svg width="100%" viewBox={`0 0 ${W} ${H}`}>
@@ -189,6 +215,7 @@ export default function ForecastPage() {
 
   const [clients, setClients] = useState<ClientOption[]>([])
   const [games, setGames] = useState<GameOption[]>([])
+  const [gamesFor, setGamesFor] = useState('')
   const [selectedClient, setSelectedClient] = useState('')
   const [selectedGame, setSelectedGame] = useState('')
 
@@ -214,29 +241,33 @@ export default function ForecastPage() {
 
   useEffect(() => {
     if (!selectedClient) return
+    let current = true
     supabase.from('games').select('id, name, client_id').eq('client_id', selectedClient).order('name').then(({ data }) => {
+      if (!current) return
       setGames(data || [])
       setSelectedGame(data?.[0]?.id || '')
+      setGamesFor(selectedClient)
     })
+    return () => { current = false }
   }, [selectedClient, supabase])
 
-  const fetchData = useCallback(async () => {
-    if (!selectedClient) return
+  useEffect(() => {
+    // Wait for this client's games, or we would ask for the previous client's game
+    if (!selectedClient || gamesFor !== selectedClient) return
+    // A slow answer for the previous game must not land on this one
+    let current = true
     setLoading(true)
+    setForecastData(null)
+    setWishlistOverride('')
     const params = new URLSearchParams({ client_id: selectedClient })
     if (selectedGame) params.set('game_id', selectedGame)
-    const res = await fetch(`/api/forecast?${params}`)
-    if (res.ok) {
-      const d: ForecastData = await res.json()
-      setForecastData(d)
-      if (d.current_wishlists > 0 && !wishlistOverride) {
-        setWishlistOverride('')  // use live data
-      }
-    }
-    setLoading(false)
-  }, [selectedClient, selectedGame, wishlistOverride])
-
-  useEffect(() => { fetchData() }, [fetchData])
+    fetch(`/api/forecast?${params}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then((d: ForecastData | null) => { if (current) setForecastData(d) })
+      .catch(err => console.error('Failed to load forecast:', err))
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [selectedClient, selectedGame, gamesFor])
 
   const wishlists = parseInt(wishlistOverride) || forecastData?.current_wishlists || 0
   const priceNum = parseFloat(price) || 0
@@ -296,10 +327,24 @@ export default function ForecastPage() {
                   {clientGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
               )}
+              {loading && (
+                <div style={{ marginTop: '10px', fontSize: '11px', color: '#64748b' }}>Loading...</div>
+              )}
               {forecastData && (
                 <div style={{ marginTop: '10px', fontSize: '11px', color: '#64748b', lineHeight: 1.5 }}>
-                  Live wishlists: <strong>{forecastData.current_wishlists.toLocaleString()}</strong>{forecastData.latest_date ? ` (as of ${forecastData.latest_date})` : ''}<br />
-                  Daily additions: ~{forecastData.avg_daily_additions}/day
+                  {!forecastData.has_wishlist_data ? (
+                    <>No wishlist data for this game yet. Type the number from Steamworks below to see a forecast.</>
+                  ) : forecastData.current_wishlists === 0 && forecastData.wishlists_since ? (
+                    <>We can&apos;t tell how many wishlists this game has: our daily Steam data only starts on {formatDate(forecastData.wishlists_since)}. Type the number from Steamworks below to see a forecast.</>
+                  ) : (
+                    <>
+                      Wishlists: <strong>{forecastData.current_wishlists.toLocaleString()}</strong>{forecastData.latest_date ? ` (as of ${formatDate(forecastData.latest_date)})` : ''}<br />
+                      {forecastData.wishlists_calculated && forecastData.wishlists_since && (
+                        <>Counted from Steam&apos;s daily numbers since {formatDate(forecastData.wishlists_since)}. Older wishlists are not included, so if you know the real number, type it in below.<br /></>
+                      )}
+                      Daily additions: ~{forecastData.avg_daily_additions}/day
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -412,30 +457,30 @@ export default function ForecastPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
                 <div>
                   <div style={{ fontSize: '14px', fontWeight: 600, color: '#1e293b' }}>90-day sales projection</div>
-                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>Shaded band = worst → best case. Dots = actual sales (if available).</div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{launchNote(forecastData?.launch)}</div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', fontSize: '11px', color: '#64748b', flexWrap: 'wrap' }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '16px', height: '2px', backgroundColor: '#2563eb' }} />Base</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '16px', height: '2px', backgroundColor: '#059669' }} />Best</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '16px', height: '2px', backgroundColor: '#94a3b8' }} />Worst</span>
                   {includeSale && <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '16px', height: '2px', backgroundColor: '#d97706', borderTop: '2px dashed #d97706' }} />Sale</span>}
-                  {(forecastData?.actual_sales?.length || 0) > 0 && <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#b8232f' }} />Actual</span>}
+                  {forecastData?.launch.status === 'ok' && <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#b8232f' }} />Actual</span>}
                 </div>
               </div>
               <ForecastChart
                 base={baseCurve} best={bestCurve} worst={worstCurve}
-                actual={forecastData?.actual_sales || []}
+                actual={forecastData?.launch.status === 'ok' ? forecastData.launch.daily_units : []}
                 saleImpact={saleImpactCurve}
                 dayOffset={0}
               />
             </div>
 
             {/* Wishlist history */}
-            {(forecastData?.wishlist_history?.length || 0) > 0 && (
+            {forecastData?.wishlist_history.some(point => point.total > 0) && (
               <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
                 <div style={{ fontSize: '14px', fontWeight: 600, color: '#1e293b', marginBottom: '4px' }}>Wishlist growth history</div>
                 <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '12px' }}>
-                  {forecastData!.earliest_date} → {forecastData!.latest_date} · Avg +{forecastData!.avg_daily_additions}/day
+                  {formatDate(forecastData!.earliest_date!)} to {formatDate(forecastData!.latest_date!)} · Avg +{forecastData!.avg_daily_additions}/day
                 </div>
                 <WishlistChart data={forecastData!.wishlist_history} />
               </div>
