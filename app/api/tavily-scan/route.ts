@@ -28,8 +28,9 @@ function normalizeUrl(url: string): string {
   }
 }
 
+// Never auto approve here: a search result ranking well for a game's name says
+// nothing about whether it is about the game. The AI check decides.
 function determineApprovalStatus(score: number): string {
-  if (score >= 80) return 'auto_approved'
   if (score >= 50) return 'pending_review'
   return 'rejected'
 }

@@ -61,6 +61,8 @@ CRITICAL: Be strict. Many articles match keywords but are NOT about our game. Co
 - A keyword like "Forever" or common word matches unrelated content
 - The article mentions the game only in passing (1 line in a long article)
 - The game name matches a common English word or phrase
+- The game is named after a real place or event (Gallipoli, Verdun): history articles, Wikipedia pages, travel, local news, films, books and board games about it are NOT coverage of the video game
+- The content is about a different video game with the same or a similar name
 
 ARTICLES:
 ${articlesBlock}
@@ -126,6 +128,8 @@ CRITICAL: Be strict. Many articles match keywords but are NOT about our game. Co
 - A keyword like "Forever" or common word matches unrelated content
 - The article mentions the game only in passing (1 line in a long article)
 - The game name matches a common English word or phrase
+- The game is named after a real place or event (Gallipoli, Verdun): history articles, Wikipedia pages, travel, local news, films, books and board games about it are NOT coverage of the video game
+- The content is about a different video game with the same or a similar name
 
 GAME CONTEXT:
 - Game: ${gameName || 'Not specified'}

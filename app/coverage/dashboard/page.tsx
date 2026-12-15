@@ -119,6 +119,8 @@ export default function DashboardPage() {
   const supabase = createClientComponentClient()
 
   const [items, setItems] = useState<CoverageItem[]>([])
+
+  const [prevItems, setPrevItems] = useState<CoverageItem[] | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
   // Reference data
@@ -152,6 +154,31 @@ export default function DashboardPage() {
     }
     load()
   }, [canView, supabase])
+
+  // The same length of time immediately before the selected dates
+  useEffect(() => {
+    if (!canView || !scope.ready) return
+    setPrevItems(null)
+    const range = period === 'custom'
+      ? { from: customFrom, to: customTo }
+      : getDateRange(period)
+    const from = Date.parse(range.from)
+    const to = Date.parse(range.to)
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return
+    const day = 86400000
+    const prevTo = from - day
+    const prevFrom = prevTo - (to - from)
+    const iso = (ms: number) => new Date(ms).toISOString().split('T')[0]
+    const params = new URLSearchParams({ date_from: iso(prevFrom), date_to: iso(prevTo), limit: '5000' })
+    if (clientFilter) params.set('client_id', clientFilter)
+    if (gameFilter) params.set('game_id', gameFilter)
+    let current = true
+    fetch(`/api/coverage-items?${params}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => { if (current && json) setPrevItems(json.data || []) })
+      .catch(err => console.error('Failed to fetch previous period:', err))
+    return () => { current = false }
+  }, [canView, scope.ready, clientFilter, gameFilter, period, customFrom, customTo])
 
   // Fetch coverage items
   const fetchItems = useCallback(async () => {
@@ -307,25 +334,18 @@ export default function DashboardPage() {
     return map
   }, [approved])
 
-  // Period comparison
-  const previousPeriodItems = useMemo(() => {
-    const dateRange = period === 'custom'
-      ? { from: customFrom, to: customTo }
-      : getDateRange(period)
-    if (!dateRange.from || !dateRange.to) return []
-    const periodMs = new Date(dateRange.to).getTime() - new Date(dateRange.from).getTime()
-    const prevFrom = new Date(new Date(dateRange.from).getTime() - periodMs).toISOString().split('T')[0]
-    const prevTo = dateRange.from
-    // Filter from ALL items (not just approved) for comparison
-    return items.filter(i => {
-      if (!i.publish_date) return false
-      if (i.approval_status !== 'auto_approved' && i.approval_status !== 'manually_approved') return false
-      return i.publish_date >= prevFrom && i.publish_date < prevTo
-    })
-  }, [items, period, customFrom, customTo])
+  // Period comparison, counted the same way as the figures above it
+  const previousPeriodItems = useMemo(() => prevItems === null ? null : prevItems.filter(i => {
+    if (i.approval_status !== 'auto_approved' && i.approval_status !== 'manually_approved') return false
+    if (excludeNoise && Array.isArray(i.noise_flags) && i.noise_flags.length > 0) return false
+    return true
+  }), [prevItems, excludeNoise])
 
-  const prevCoverage = previousPeriodItems.length
-  const prevReach = previousPeriodItems.reduce((sum, i) => sum + (i.monthly_unique_visitors || i.outlet?.monthly_unique_visitors || 0), 0)
+  // null hides the comparison: still loading, or there is no earlier period
+  const prevCoverage = previousPeriodItems?.length ?? null
+  const prevReach = previousPeriodItems
+    ? previousPeriodItems.reduce((sum, i) => sum + (i.monthly_unique_visitors || i.outlet?.monthly_unique_visitors || 0), 0)
+    : null
   const delta = (current: number, prev: number) => {
     // Guard every non-positive / non-finite previous value so we never divide by
     // zero and render "+∞". No baseline to compare against → "New" (or "—").
@@ -444,7 +464,7 @@ export default function DashboardPage() {
             {[
               { label: 'Total Coverage', value: totalCoverage, prev: prevCoverage, icon: '📰' },
               { label: 'Audience Reach', value: totalAudienceReach, prev: prevReach, icon: '👥', format: true },
-              { label: 'Est. Views', value: estimatedViews, prev: Math.round(prevReach * 0.03), icon: '👁', format: true },
+              { label: 'Est. Views', value: estimatedViews, prev: prevReach === null ? null : Math.round(prevReach * 0.03), icon: '👁', format: true },
               { label: 'Unique Outlets', value: uniqueOutlets, prev: null, icon: '🏢' },
               { label: 'Avg Tier', value: averageTier, prev: null, icon: '⭐', isText: true }
             ].map((stat, i) => (

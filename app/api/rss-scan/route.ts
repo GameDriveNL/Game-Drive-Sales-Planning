@@ -89,7 +89,7 @@ function matchesKeywords(
 }
 
 function determineApprovalStatus(relevanceScore: number): string {
-  if (relevanceScore >= 80) return 'auto_approved'
+  // Never auto approved on a keyword match alone. The AI check decides.
   if (relevanceScore >= 50) return 'pending_review'
   return 'rejected'
 }
