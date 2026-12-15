@@ -9,6 +9,8 @@ import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import AnnotationSidebar, { CorrelationCandidate } from '@/app/components/AnnotationSidebar'
 import CoverageHealth from '../components/CoverageHealth'
 import { decodeEntities } from '@/lib/decode-entities'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '@/app/components/DateRangeControl'
 
 function getOutletDisplayName(item: CoverageItem): string {
   if (item.outlet?.name && item.outlet.name !== 'Unknown') return item.outlet.name
@@ -142,9 +144,12 @@ export default function CoverageFeedPage() {
   const [games, setGames] = useState<GameOption[]>([])
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
 
-  // Filters
-  const [clientFilter, setClientFilter] = useState('')
-  const [gameFilter, setGameFilter] = useState('')
+  // Filters. Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games })
+  const clientFilter = scope.clientId
+  const gameFilter = scope.gameId
+  const itemsRequest = useRef(0)
+  const [datePreset, setDatePreset] = useState('all')
   const [typeFilter, setTypeFilter] = useState('')
   const [sentimentFilter, setSentimentFilter] = useState('')
   const [approvalFilter, setApprovalFilter] = useState('')
@@ -261,22 +266,27 @@ export default function CoverageFeedPage() {
   // Fetch coverage items. Shows an error (with Retry) when the request fails,
   // instead of an empty list that looks like "no coverage".
   const fetchItems = useCallback(async () => {
+    // Only the newest request may fill the list; a slow one for the previous filters is dropped
+    const request = ++itemsRequest.current
     setIsLoading(true)
     setLoadError(null)
     try {
       const res = await fetch(`/api/coverage-items?${buildParams()}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== itemsRequest.current) return
         setItems(json.data || [])
         setTotalCount(json.count || 0)
       } else {
         const body = await res.json().catch(() => ({}))
+        if (request !== itemsRequest.current) return
         setItems([])
         setTotalCount(0)
         setLoadError(body?.error || `Could not load coverage (error ${res.status})`)
       }
     } catch (err) {
       console.error('Failed to fetch coverage items:', err)
+      if (request !== itemsRequest.current) return
       setItems([])
       setTotalCount(0)
       setLoadError('Could not reach the server. Check your connection and retry.')
@@ -286,6 +296,7 @@ export default function CoverageFeedPage() {
 
   // Append the next page of 200 to the list
   const loadMore = useCallback(async () => {
+    const request = itemsRequest.current
     setIsLoadingMore(true)
     try {
       const params = buildParams()
@@ -293,6 +304,7 @@ export default function CoverageFeedPage() {
       const res = await fetch(`/api/coverage-items?${params}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== itemsRequest.current) { setIsLoadingMore(false); return }
         const seen = new Set(items.map(i => i.id))
         const fresh = (json.data || []).filter((i: CoverageItem) => !seen.has(i.id))
         setItems(prev => [...prev, ...fresh])
@@ -309,8 +321,8 @@ export default function CoverageFeedPage() {
   }, [buildParams, items])
 
   useEffect(() => {
-    if (canView) fetchItems()
-  }, [canView, fetchItems])
+    if (canView && scope.ready) fetchItems()
+  }, [canView, scope.ready, fetchItems])
 
   // Fetch correlation candidates
   const fetchCorrelations = useCallback(async () => {
@@ -490,6 +502,23 @@ export default function CoverageFeedPage() {
   const sortIcon = (col: string) => {
     if (sortBy !== col) return ' ↕'
     return sortDir === 'asc' ? ' ↑' : ' ↓'
+  }
+
+  const applyDatePreset = (preset: string) => {
+    setDatePreset(preset)
+    // Custom keeps the dates already set, so they can be adjusted
+    if (preset === 'custom') return
+    let from = '', to = ''
+    if (preset !== 'all') {
+      const now = new Date()
+      const days: Record<string, number> = { '7d': 7, '30d': 30, '60d': 60, '90d': 90, '12m': 365 }
+      const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      from = fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days[preset]))
+      to = fmt(now)
+    }
+    // A preset is a finished choice, so it skips the wait that typed dates get
+    setDateFrom(from); setDateTo(to)
+    setDebouncedDateFrom(from); setDebouncedDateTo(to)
   }
 
   // Filter games by selected client
@@ -751,12 +780,12 @@ export default function CoverageFeedPage() {
                 onChange={e => setSearch(e.target.value)}
                 style={{ flex: '1 1 180px', padding: '7px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px' }}
               />
-              <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setGameFilter(''); setCampaignFilter('') }}
+              <select value={clientFilter} onChange={e => { scope.setClientId(e.target.value); setCampaignFilter('') }}
                 style={{ padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', backgroundColor: 'white' }}>
                 <option value="">All Clients</option>
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-              <select value={gameFilter} onChange={e => setGameFilter(e.target.value)}
+              <select value={gameFilter} onChange={e => scope.setGameId(e.target.value)}
                 style={{ padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', backgroundColor: 'white' }}>
                 <option value="">All Games</option>
                 {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -795,13 +824,16 @@ export default function CoverageFeedPage() {
                 <option value="false">Human-Written Only</option>
               </select>
             </div>
-            <div style={{ display: 'flex', gap: '10px', marginTop: '10px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '10px', marginTop: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
               <label style={{ fontSize: '12px', color: '#64748b' }}>Date:</label>
-              <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
-                style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px' }} />
-              <span style={{ fontSize: '12px', color: '#94a3b8' }}>to</span>
-              <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
-                style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px' }} />
+              <DateRangeControl
+                value={datePreset}
+                onChange={applyDatePreset}
+                from={dateFrom}
+                to={dateTo}
+                onFromChange={setDateFrom}
+                onToChange={setDateTo}
+              />
               <select value={campaignFilter} onChange={e => setCampaignFilter(e.target.value)}
                 style={{ padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', backgroundColor: 'white' }}>
                 <option value="">All Campaigns</option>
@@ -810,7 +842,7 @@ export default function CoverageFeedPage() {
               {(clientFilter || gameFilter || typeFilter || sentimentFilter || approvalFilter || sourceFilter || tierFilter || dateFrom || dateTo || search || campaignFilter || aiFilter) && (
                 <button
                   onClick={() => {
-                    setClientFilter(''); setGameFilter(''); setTypeFilter(''); setSentimentFilter('')
+                    scope.clearScope(); setDatePreset('all'); setTypeFilter(''); setSentimentFilter('')
                     setApprovalFilter(''); setSourceFilter(''); setTierFilter(''); setTerritoryFilter('')
                     setDateFrom(''); setDateTo(''); setSearch(''); setCampaignFilter(''); setAiFilter('')
                   }}

@@ -5,6 +5,8 @@ import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { CoverageNav } from '../components/CoverageNav'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../../components/DateRangeControl'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -117,8 +119,13 @@ export default function TimelinePage() {
   // ─── Filters ──────────────────────────────────────────────────────────────
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
   const [games, setGames] = useState<{ id: string; name: string; client_id: string }[]>([])
-  const [clientFilter, setClientFilter] = useState('')
-  const [gameFilter, setGameFilter] = useState('')
+  // Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games })
+  const clientFilter = scope.clientId
+  const gameFilter = scope.gameId
+  const coverageRequest = useRef(0)
+  const annotationsRequest = useRef(0)
+  const [datePreset, setDatePreset] = useState('90d')
 
   // Timeline range — default to last 90 days
   const [dateFrom, setDateFrom] = useState(() => {
@@ -189,6 +196,8 @@ export default function TimelinePage() {
   }, [canView, supabase])
 
   const fetchData = useCallback(async () => {
+    // Only the newest request may fill the page
+    const request = ++coverageRequest.current
     setIsLoading(true)
     const params = new URLSearchParams()
     if (clientFilter) params.set('client_id', clientFilter)
@@ -199,17 +208,19 @@ export default function TimelinePage() {
       const res = await fetch(`/api/coverage-timeline?${params}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== coverageRequest.current) return
         setCoverageItems(json.coverage || [])
         setSalesEvents(json.sales || [])
         setCampaigns(json.campaigns || [])
       }
     } catch (err) { console.error('Timeline fetch error:', err) }
-    setIsLoading(false)
+    if (request === coverageRequest.current) setIsLoading(false)
   }, [clientFilter, gameFilter, dateFrom, dateTo])
 
-  useEffect(() => { if (canView) fetchData() }, [canView, fetchData])
+  useEffect(() => { if (canView && scope.ready) fetchData() }, [canView, scope.ready, fetchData])
 
   const fetchAnnotations = useCallback(async () => {
+    const request = ++annotationsRequest.current
     const params = new URLSearchParams()
     if (clientFilter) params.set('client_id', clientFilter)
     if (gameFilter) params.set('game_id', gameFilter)
@@ -217,11 +228,22 @@ export default function TimelinePage() {
     if (dateTo) params.set('date_to', dateTo)
     try {
       const res = await fetch(`/api/pr-annotations?${params}`)
-      if (res.ok) { const json = await res.json(); setAnnotations(json.data || []) }
+      if (res.ok) { const json = await res.json(); if (request === annotationsRequest.current) setAnnotations(json.data || []) }
     } catch (err) { console.error('Annotations fetch:', err) }
   }, [clientFilter, gameFilter, dateFrom, dateTo])
 
-  useEffect(() => { if (canView) fetchAnnotations() }, [canView, fetchAnnotations])
+  useEffect(() => { if (canView && scope.ready) fetchAnnotations() }, [canView, scope.ready, fetchAnnotations])
+
+  const applyDatePreset = (preset: string) => {
+    setDatePreset(preset)
+    // Custom opens on the dates already on screen
+    if (preset === 'custom') return
+    const days: Record<string, number> = { '7d': 7, '30d': 30, '60d': 60, '90d': 90, '12m': 365 }
+    const from = new Date(); from.setDate(from.getDate() - days[preset])
+    setDateFrom(from.toISOString().split('T')[0])
+    setDateTo(new Date().toISOString().split('T')[0])
+    setManualDayWidth(null)
+  }
 
   const filteredGames = clientFilter ? games.filter(g => g.client_id === clientFilter) : games
 
@@ -442,6 +464,7 @@ export default function TimelinePage() {
     const to = new Date(today); to.setDate(to.getDate() + half)
     setDateFrom(formatDate(from))
     setDateTo(formatDate(to))
+    setDatePreset('custom')
     setZoomIndex(idx)
   }, [])
 
@@ -575,12 +598,12 @@ export default function TimelinePage() {
 
             <div style={{ width: '1px', height: '24px', backgroundColor: '#e2e8f0' }} />
 
-            <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setGameFilter('') }}
+            <select value={clientFilter} onChange={e => scope.setClientId(e.target.value)}
               style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '12px', backgroundColor: 'white' }}>
               <option value="">All Clients</option>
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-            <select value={gameFilter} onChange={e => setGameFilter(e.target.value)}
+            <select value={gameFilter} onChange={e => scope.setGameId(e.target.value)}
               style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '12px', backgroundColor: 'white' }}>
               <option value="">All Games</option>
               {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -588,12 +611,16 @@ export default function TimelinePage() {
 
             <div style={{ width: '1px', height: '24px', backgroundColor: '#e2e8f0' }} />
 
-            <label style={{ fontSize: '11px', color: '#64748b' }}>From</label>
-            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
-              style={{ padding: '5px 8px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '11px' }} />
-            <label style={{ fontSize: '11px', color: '#64748b' }}>To</label>
-            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
-              style={{ padding: '5px 8px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '11px' }} />
+            {/* No All Time: the timeline draws one column per day, so it needs a start and an end */}
+            <DateRangeControl
+              value={datePreset}
+              onChange={applyDatePreset}
+              from={dateFrom}
+              to={dateTo}
+              onFromChange={date => { if (date) setDateFrom(date) }}
+              onToChange={date => { if (date) setDateTo(date) }}
+              omit={['all']}
+            />
 
             <div style={{ flex: 1 }} />
 

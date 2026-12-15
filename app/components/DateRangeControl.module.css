@@ -1,0 +1,77 @@
+.root {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.presets {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.button {
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1;
+  color: #6b6b82;
+  background: #f0f0f4;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.2s, color 0.2s;
+}
+
+.button:hover {
+  background: #e2e4ea;
+  color: #44445a;
+}
+
+.more {
+  padding: 0 8px;
+}
+
+.more option {
+  color: #44445a;
+  background: white;
+}
+
+.active,
+.active:hover {
+  background: #b8232f;
+  color: white;
+}
+
+.custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b6b82;
+}
+
+.field input {
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #44445a;
+  background: white;
+  border: 1px solid #e2e4ea;
+  border-radius: 6px;
+}

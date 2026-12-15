@@ -1,6 +1,8 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../../components/DateRangeControl'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { CoverageNav } from '../components/CoverageNav'
@@ -86,7 +88,9 @@ function getDateRange(period: string): { from: string; to: string } {
   const to = now.toISOString().split('T')[0]
   let from: Date
   switch (period) {
+    case '7d': from = new Date(now.getTime() - 7 * 86400000); break
     case '30d': from = new Date(now.getTime() - 30 * 86400000); break
+    case '60d': from = new Date(now.getTime() - 60 * 86400000); break
     case '90d': from = new Date(now.getTime() - 90 * 86400000); break
     case '6m': from = new Date(now.getTime() - 182 * 86400000); break
     case '12m': from = new Date(now.getTime() - 365 * 86400000); break
@@ -224,8 +228,12 @@ export default function ReceptionPage() {
 
   const [clients, setClients] = useState<ClientOption[]>([])
   const [games, setGames] = useState<GameOption[]>([])
-  const [selectedClient, setSelectedClient] = useState('')
-  const [selectedGame, setSelectedGame] = useState('')
+  const [gamesFor, setGamesFor] = useState('')
+  // Client and game are shared with the other pages. This page needs a client, so it shows the first when none is remembered.
+  const scope = useSharedScope({ clients, games, gamesFor, fallbackClient: 'first' })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const selectedGame = scope.gameId
+  const dataRequest = useRef(0)
   const [period, setPeriod] = useState('90d')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -238,31 +246,36 @@ export default function ReceptionPage() {
   useEffect(() => {
     if (authLoading) return
     supabase.from('clients').select('id, name').order('name').then(({ data }) => {
-      if (data) {
-        setClients(data)
-        if (data.length > 0) setSelectedClient(data[0].id)
-      }
+      if (data) setClients(data)
     })
   }, [authLoading, supabase])
 
   useEffect(() => {
     if (!selectedClient) return
+    let current = true
     supabase.from('games').select('id, name, client_id').eq('client_id', selectedClient).order('name').then(({ data }) => {
+      if (!current) return
       setGames(data || [])
-      setSelectedGame('')
+      setGamesFor(selectedClient)
     })
+    return () => { current = false }
   }, [selectedClient, supabase])
 
   const fetchData = useCallback(async () => {
     if (!selectedClient) return
+    // Only the newest request may fill the page
+    const request = ++dataRequest.current
     setLoading(true)
     setError('')
     const range = useCustom && customFrom && customTo ? { from: customFrom, to: customTo } : getDateRange(period)
     const params = new URLSearchParams({ client_id: selectedClient, ...range })
     if (selectedGame) params.set('game_id', selectedGame)
     const res = await fetch(`/api/coverage/reception?${params}`)
+    if (request !== dataRequest.current) return
     if (!res.ok) { setError('Failed to load reception data'); setLoading(false); return }
-    setData(await res.json())
+    const json = await res.json()
+    if (request !== dataRequest.current) return
+    setData(json)
     setLoading(false)
   }, [selectedClient, selectedGame, period, useCustom, customFrom, customTo])
 
@@ -283,7 +296,7 @@ export default function ReceptionPage() {
 
           <select
             value={selectedClient}
-            onChange={e => setSelectedClient(e.target.value)}
+            onChange={e => { if (e.target.value) scope.setClientId(e.target.value) }}
             style={{ padding: '7px 12px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px', color: '#1e293b', backgroundColor: 'white' }}
           >
             <option value="">— Client —</option>
@@ -293,7 +306,7 @@ export default function ReceptionPage() {
           {clientGames.length > 0 && (
             <select
               value={selectedGame}
-              onChange={e => setSelectedGame(e.target.value)}
+              onChange={e => scope.setGameId(e.target.value)}
               style={{ padding: '7px 12px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px', color: '#1e293b', backgroundColor: 'white' }}
             >
               <option value="">All games</option>
@@ -301,41 +314,19 @@ export default function ReceptionPage() {
             </select>
           )}
 
-          <div style={{ display: 'flex', gap: '4px', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '3px' }}>
-            {['30d', '90d', '6m', '12m', 'all'].map(p => (
-              <button
-                key={p}
-                onClick={() => { setPeriod(p); setUseCustom(false) }}
-                style={{
-                  padding: '4px 10px', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 500, cursor: 'pointer',
-                  backgroundColor: !useCustom && period === p ? '#b8232f' : 'transparent',
-                  color: !useCustom && period === p ? 'white' : '#64748b',
-                }}
-              >
-                {p === 'all' ? 'All time' : p}
-              </button>
-            ))}
-            <button
-              onClick={() => setUseCustom(true)}
-              style={{
-                padding: '4px 10px', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 500, cursor: 'pointer',
-                backgroundColor: useCustom ? '#b8232f' : 'transparent',
-                color: useCustom ? 'white' : '#64748b',
-              }}
-            >
-              Custom
-            </button>
-          </div>
-
-          {useCustom && (
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-                style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px' }} />
-              <span style={{ color: '#94a3b8', fontSize: '13px' }}>to</span>
-              <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
-                style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px' }} />
-            </div>
-          )}
+          <DateRangeControl
+            value={useCustom ? 'custom' : period}
+            onChange={value => {
+              if (value === 'custom') { setUseCustom(true); return }
+              setPeriod(value)
+              setUseCustom(false)
+            }}
+            from={customFrom}
+            to={customTo}
+            onFromChange={setCustomFrom}
+            onToChange={setCustomTo}
+            extras={[{ value: '6m', label: '6M' }]}
+          />
 
           <div style={{ marginLeft: 'auto', fontSize: '12px', color: '#94a3b8' }}>
             {range.from} — {range.to}

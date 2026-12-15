@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../../components/DateRangeControl'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { CoverageNav } from '../components/CoverageNav'
@@ -59,7 +60,9 @@ function getDateRange(period: string): { from: string; to: string } {
   switch (period) {
     case '7d': from = new Date(now.getTime() - 7 * 86400000); break
     case '30d': from = new Date(now.getTime() - 30 * 86400000); break
+    case '60d': from = new Date(now.getTime() - 60 * 86400000); break
     case '90d': from = new Date(now.getTime() - 90 * 86400000); break
+    case '12m': from = new Date(now.getTime() - 365 * 86400000); break
     case 'ytd': from = new Date(now.getFullYear(), 0, 1); break
     default: from = new Date(now.getTime() - 30 * 86400000)
   }
@@ -114,7 +117,6 @@ export default function DashboardPage() {
   const { hasAccess, loading: authLoading } = useAuth()
   const canView = hasAccess('pr_coverage', 'view')
   const supabase = createClientComponentClient()
-  const searchParams = useSearchParams()
 
   const [items, setItems] = useState<CoverageItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -124,14 +126,11 @@ export default function DashboardPage() {
   const [games, setGames] = useState<GameOption[]>([])
   const [showImporter, setShowImporter] = useState(false)
 
-  // Filters
-  const [clientFilter, setClientFilter] = useState(() => searchParams.get('client') || '')
-
-  useEffect(() => {
-    const clientParam = searchParams.get('client')
-    if (clientParam) setClientFilter(clientParam)
-  }, [searchParams])
-  const [gameFilter, setGameFilter] = useState('')
+  // Filters. Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games })
+  const clientFilter = scope.clientId
+  const gameFilter = scope.gameId
+  const itemsRequest = useRef(0)
   const [period, setPeriod] = useState('30d')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
@@ -156,6 +155,8 @@ export default function DashboardPage() {
 
   // Fetch coverage items
   const fetchItems = useCallback(async () => {
+    // Only the newest request may fill the page
+    const request = ++itemsRequest.current
     setIsLoading(true)
     const params = new URLSearchParams()
     if (clientFilter) params.set('client_id', clientFilter)
@@ -175,17 +176,28 @@ export default function DashboardPage() {
       const res = await fetch(`/api/coverage-items?${params}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== itemsRequest.current) return
         setItems(json.data || [])
       }
     } catch (err) {
       console.error('Failed to fetch coverage items:', err)
     }
-    setIsLoading(false)
+    if (request === itemsRequest.current) setIsLoading(false)
   }, [clientFilter, gameFilter, period, customFrom, customTo])
 
   useEffect(() => {
-    if (canView) fetchItems()
-  }, [canView, fetchItems])
+    if (canView && scope.ready) fetchItems()
+  }, [canView, scope.ready, fetchItems])
+
+  const choosePeriod = (next: string) => {
+    // Custom opens on the dates already on screen, rather than on no dates at all
+    if (next === 'custom' && period !== 'custom') {
+      const current = getDateRange(period)
+      setCustomFrom(current.from)
+      setCustomTo(current.to)
+    }
+    setPeriod(next)
+  }
 
   // Filter games by client
   const filteredGames = clientFilter ? games.filter(g => g.client_id === clientFilter) : games
@@ -379,40 +391,28 @@ export default function DashboardPage() {
             display: 'flex', gap: '10px', marginBottom: '24px', flexWrap: 'wrap', alignItems: 'center',
             backgroundColor: 'white', padding: '12px 16px', borderRadius: '10px', boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
           }}>
-            <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setGameFilter('') }}
+            <select value={clientFilter} onChange={e => scope.setClientId(e.target.value)}
               style={{ padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', backgroundColor: 'white' }}>
               <option value="">All Clients</option>
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-            <select value={gameFilter} onChange={e => setGameFilter(e.target.value)}
+            <select value={gameFilter} onChange={e => scope.setGameId(e.target.value)}
               style={{ padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', backgroundColor: 'white' }}>
               <option value="">All Games</option>
               {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
             <div style={{ flex: 1 }} />
-            {['7d', '30d', '90d', 'ytd', 'custom'].map(p => (
-              <button
-                key={p}
-                onClick={() => setPeriod(p)}
-                style={{
-                  padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 500, cursor: 'pointer',
-                  backgroundColor: period === p ? '#b8232f' : 'white',
-                  color: period === p ? 'white' : '#475569',
-                  border: period === p ? '1px solid #b8232f' : '1px solid #e2e8f0'
-                }}
-              >
-                {p === '7d' ? '7 Days' : p === '30d' ? '30 Days' : p === '90d' ? '90 Days' : p === 'ytd' ? 'YTD' : 'Custom'}
-              </button>
-            ))}
-            {period === 'custom' && (
-              <>
-                <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-                  style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '12px' }} />
-                <span style={{ color: '#94a3b8', fontSize: '12px' }}>to</span>
-                <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
-                  style={{ padding: '6px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '12px' }} />
-              </>
-            )}
+            {/* No All Time: the figures are added up in the browser from at most 5,000 items */}
+            <DateRangeControl
+              value={period}
+              onChange={choosePeriod}
+              from={customFrom}
+              to={customTo}
+              onFromChange={setCustomFrom}
+              onToChange={setCustomTo}
+              omit={['all']}
+              extras={[{ value: 'ytd', label: 'YTD' }]}
+            />
           </div>
 
           {/* Noise filter toggle */}

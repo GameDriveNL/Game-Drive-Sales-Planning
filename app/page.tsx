@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import Link from 'next/link'
 import { Sidebar } from './components/Sidebar'
 import ScanReviewNotice from './components/ScanReviewNotice'
 import DashboardTrendChart, { type DashboardTrend } from './components/DashboardTrendChart'
 import { AnnotationPanel, useChartAnnotations } from './components/ChartAnnotations'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 
 interface NameValue { name: string; value: number }
 interface CoverageHighlight { id: string; title: string; url: string; publish_date: string; coverage_type: string; monthly_unique_visitors: number; review_score: number | null; outlet: { name: string; tier: string } | null }
@@ -43,9 +44,10 @@ function formatCompact(val: number): string {
 export default function DashboardPage() {
   const supabase = createClientComponentClient()
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
-  // Starts empty on both server and client render so hydration matches;
-  // the stored value (if any) is applied after mount in the effect below.
-  const [selectedClient, setSelectedClient] = useState('')
+  // Shared with the other pages. Without a remembered client, an account with one client gets that client.
+  const scope = useSharedScope({ clients, fallbackClient: 'single' })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const dashboardRequest = useRef(0)
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<DashboardData | null>(null)
   const [trend, setTrend] = useState<DashboardTrend | null>(null)
@@ -53,44 +55,32 @@ export default function DashboardPage() {
   const chartNotes = useChartAnnotations(selectedClient)
 
   useEffect(() => {
-    const stored = localStorage.getItem('gd-dashboard-client')
-    if (stored) setSelectedClient(stored)
-  }, [])
-
-  useEffect(() => {
     supabase.from('clients').select('id, name').order('name').then(({ data }) => {
-      if (data) {
-        setClients(data)
-        if (data.length === 1) setSelectedClient(data[0].id)
-      }
+      if (data) setClients(data)
     })
   }, [supabase])
 
-  // Remember the last selected client across visits to the dashboard
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    if (selectedClient) localStorage.setItem('gd-dashboard-client', selectedClient)
-    else localStorage.removeItem('gd-dashboard-client')
-  }, [selectedClient])
-
   const fetchDashboard = useCallback(async () => {
-    if (!selectedClient) return
+    // Only the newest request may fill the page
+    const request = ++dashboardRequest.current
+    if (!selectedClient) { setData(null); setLoading(false); return }
     setLoading(true)
     try {
       const res = await fetch(`/api/dashboard?client_id=${selectedClient}`)
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
+      if (request !== dashboardRequest.current) return
       setData(json)
     } catch (err) {
       console.error('Dashboard fetch error:', err)
     } finally {
-      setLoading(false)
+      if (request === dashboardRequest.current) setLoading(false)
     }
   }, [selectedClient])
 
   useEffect(() => {
-    if (selectedClient) fetchDashboard()
-  }, [selectedClient, fetchDashboard])
+    fetchDashboard()
+  }, [fetchDashboard])
 
   // The chart loads apart from the metrics; a slow answer for a previous
   // client must not replace the current client's chart
@@ -166,7 +156,7 @@ export default function DashboardPage() {
           <h1 style={h1Style}>{data?.client?.name ? `${data.client.name} Dashboard` : 'Client Dashboard'}</h1>
           <p style={{ fontSize: '14px', color: '#64748b', marginTop: '2px' }}>Last 30 days performance overview</p>
         </div>
-        <select style={selectStyle} value={selectedClient} onChange={e => setSelectedClient(e.target.value)}>
+        <select style={selectStyle} value={selectedClient} onChange={e => scope.setClientId(e.target.value)}>
           <option value="">Select Client...</option>
           {clients.map(cl => <option key={cl.id} value={cl.id}>{cl.name}</option>)}
         </select>
@@ -178,7 +168,7 @@ export default function DashboardPage() {
         <div style={{ textAlign: 'center', padding: '64px', color: '#64748b' }}>Loading dashboard...</div>
       )}
 
-      {!loading && !data && !selectedClient && (
+      {scope.ready && !loading && !data && !selectedClient && (
         <div style={{ ...cardStyle, textAlign: 'center', padding: '64px', color: '#64748b' }}>
           <div style={{ fontSize: '48px', marginBottom: '16px' }}>&#128200;</div>
           <div style={{ fontSize: '18px', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>Select a Client</div>
@@ -341,16 +331,16 @@ export default function DashboardPage() {
           <div style={cardStyle}>
             <div style={sectionTitle}>Quick Navigation</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
-              <Link href={selectedClient ? `/timeline?client=${selectedClient}` : '/timeline'} style={quickLink}>
+              <Link href={selectedClient && !scope.isFallback ? `/timeline?client=${selectedClient}` : '/timeline'} style={quickLink}>
                 <span>&#128197;</span> Sales Timeline
               </Link>
-              <Link href={selectedClient ? `/analytics?client=${selectedClient}` : '/analytics'} style={quickLink}>
+              <Link href={selectedClient && !scope.isFallback ? `/analytics?client=${selectedClient}` : '/analytics'} style={quickLink}>
                 <span>&#128202;</span> Analytics
               </Link>
-              <Link href={selectedClient ? `/coverage/dashboard?client=${selectedClient}` : '/coverage/dashboard'} style={quickLink}>
+              <Link href={selectedClient && !scope.isFallback ? `/coverage/dashboard?client=${selectedClient}` : '/coverage/dashboard'} style={quickLink}>
                 <span>&#128240;</span> PR Coverage
               </Link>
-              <Link href={selectedClient ? `/reports?client=${selectedClient}` : '/reports'} style={quickLink}>
+              <Link href={selectedClient && !scope.isFallback ? `/reports?client=${selectedClient}` : '/reports'} style={quickLink}>
                 <span>&#128203;</span> Report Builder
               </Link>
             </div>

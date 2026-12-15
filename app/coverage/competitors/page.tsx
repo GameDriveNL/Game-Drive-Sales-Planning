@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
@@ -113,7 +114,10 @@ export default function CompetitorsPage() {
 
   const [clients, setClients] = useState<Client[]>([])
   const [games, setGames] = useState<Game[]>([])
-  const [selectedClientId, setSelectedClientId] = useState('')
+  // The client is shared with the other pages
+  const scope = useSharedScope({ clients })
+  const selectedClientId = scope.ready ? scope.clientId : ''
+  const competitorsRequest = useRef(0)
   const [competitors, setCompetitors] = useState<CompetitorGame[]>([])
   const [coverageMap, setCoverageMap] = useState<Record<string, CompetitorCoverage[]>>({})
   const [isLoading, setIsLoading] = useState(false)
@@ -152,11 +156,14 @@ export default function CompetitorsPage() {
 
   const fetchCompetitors = useCallback(async (clientId: string) => {
     if (!clientId) return
+    // Only the newest request may fill the page
+    const request = ++competitorsRequest.current
     setIsLoading(true)
     try {
       const res = await fetch(`/api/competitor-games?client_id=${clientId}`)
       if (res.ok) {
         const data: CompetitorGame[] = await res.json()
+        if (request !== competitorsRequest.current) return
         setCompetitors(data)
         // Load coverage for each competitor
         const coverageEntries = await Promise.all(
@@ -170,17 +177,18 @@ export default function CompetitorsPage() {
             return [c.id, cov || []] as [string, CompetitorCoverage[]]
           })
         )
+        if (request !== competitorsRequest.current) return
         setCoverageMap(Object.fromEntries(coverageEntries))
       }
     } catch (err) {
       console.error('Failed to fetch competitors:', err)
     }
-    setIsLoading(false)
+    if (request === competitorsRequest.current) setIsLoading(false)
   }, [supabase])
 
   useEffect(() => {
     if (selectedClientId) fetchCompetitors(selectedClientId)
-    else { setCompetitors([]); setCoverageMap({}) }
+    else { competitorsRequest.current++; setCompetitors([]); setCoverageMap({}); setIsLoading(false) }
   }, [selectedClientId, fetchCompetitors])
 
   // ─── Form ─────────────────────────────────────────────────────────────────
@@ -324,7 +332,7 @@ export default function CompetitorsPage() {
           <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap' }}>
             <select
               value={selectedClientId}
-              onChange={e => setSelectedClientId(e.target.value)}
+              onChange={e => scope.setClientId(e.target.value)}
               style={{ padding: '9px 12px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '14px', backgroundColor: 'white', minWidth: '200px' }}
             >
               <option value="">Select client...</option>

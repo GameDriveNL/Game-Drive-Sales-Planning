@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
@@ -237,8 +238,11 @@ export default function WishlistsPage() {
   const [activeTab, setActiveTab] = useState<Tab>('Wishlists')
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
   const [games, setGames] = useState<GameMeta[]>([])
-  const [selectedClient, setSelectedClient] = useState('')
-  const [selectedGame, setSelectedGame] = useState('')
+  const [gamesFor, setGamesFor] = useState('')
+  // Client and game are shared with the other pages, and ?client= / ?game= preselect them
+  const scope = useSharedScope({ clients, games, gamesFor })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const selectedGame = scope.ready ? scope.gameId : ''
   const chartNotes = useChartAnnotations(selectedClient, { gameId: selectedGame })
 
   // Store-page-live-date editor state
@@ -300,12 +304,6 @@ export default function WishlistsPage() {
   const [addBlGrossRev, setAddBlGrossRev] = useState('')
   const [addBlNetRev, setAddBlNetRev] = useState('')
 
-  // Preselect the client when arriving from Analytics
-  useEffect(() => {
-    const clientParam = new URLSearchParams(window.location.search).get('client')
-    if (clientParam) setSelectedClient(clientParam)
-  }, [])
-
   // Load clients and games
   useEffect(() => {
     supabase.from('clients').select('id, name').order('name').then(({ data }) => {
@@ -314,15 +312,17 @@ export default function WishlistsPage() {
   }, [supabase])
 
   useEffect(() => {
-    if (!selectedClient) { setGames([]); return }
+    if (!selectedClient) { setGames([]); setGamesFor(''); return }
+    let current = true
     supabase
       .from('games')
       .select('id, name, client_id, steam_app_id, release_date, store_page_live_date, store_page_live_date_source')
       .eq('client_id', selectedClient)
       .order('name')
       .then(({ data }) => {
-        if (data) setGames(data as GameMeta[])
+        if (current && data) { setGames(data as GameMeta[]); setGamesFor(selectedClient) }
       })
+    return () => { current = false }
   }, [selectedClient, supabase])
 
   const selectedGameMeta: GameMeta | null = games.find(g => g.id === selectedGame) || null
@@ -401,38 +401,45 @@ export default function WishlistsPage() {
     setStoreDateSaving(false)
   }
 
+  // Only the newest answer may fill the page: a slow one for the previous game is dropped
+  const wishlistRequest = useRef(0)
+  const bundleRequest = useRef(0)
   const fetchWishlists = useCallback(async () => {
     if (!selectedGame) return
+    const request = ++wishlistRequest.current
     setWlLoading(true)
     try {
       const params = new URLSearchParams({ game_id: selectedGame })
       const res = await fetch(`/api/steam-wishlists?${params}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== wishlistRequest.current) return
         setWishlistData(json.data || [])
         setWishlistSummary(json.summary)
       }
     } catch (err) {
       console.error('Failed to fetch wishlists:', err)
     }
-    setWlLoading(false)
+    if (request === wishlistRequest.current) setWlLoading(false)
   }, [selectedGame])
 
   const fetchBundles = useCallback(async () => {
     if (!selectedGame) return
+    const request = ++bundleRequest.current
     setBlLoading(true)
     try {
       const params = new URLSearchParams({ game_id: selectedGame })
       const res = await fetch(`/api/steam-bundles?${params}`)
       if (res.ok) {
         const json = await res.json()
+        if (request !== bundleRequest.current) return
         setBundleData(json.data || [])
         setBundleSummary(json.summary)
       }
     } catch (err) {
       console.error('Failed to fetch bundles:', err)
     }
-    setBlLoading(false)
+    if (request === bundleRequest.current) setBlLoading(false)
   }, [selectedGame])
 
   // Check if Steam wishlist API is available for this client
@@ -727,14 +734,14 @@ export default function WishlistsPage() {
             <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end' }}>
               <div style={{ flex: 1 }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#374151', marginBottom: '4px' }}>Client</label>
-                <select style={selectStyle} value={selectedClient} onChange={e => { setSelectedClient(e.target.value); setSelectedGame('') }}>
+                <select style={selectStyle} value={selectedClient} onChange={e => scope.setClientId(e.target.value)}>
                   <option value="">Select Client...</option>
                   {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div style={{ flex: 1 }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#374151', marginBottom: '4px' }}>Game</label>
-                <select style={selectStyle} value={selectedGame} onChange={e => setSelectedGame(e.target.value)}>
+                <select style={selectStyle} value={selectedGame} onChange={e => scope.setGameId(e.target.value)}>
                   <option value="">Select Game...</option>
                   {games.map(g => <option key={g.id} value={g.id}>{g.name}{g.steam_app_id ? ` (${g.steam_app_id})` : ''}</option>)}
                 </select>

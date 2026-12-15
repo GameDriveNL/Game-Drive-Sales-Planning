@@ -38,6 +38,8 @@ const SECTIONS: Section[] = [
     title: 'Getting around',
     blocks: [
       { kind: 'p', text: 'The left sidebar links each tool. Most pages have their own filters near the top. On Sales Timeline, the filters sit in a bar under the stat cards. You only see the items your permissions allow.' },
+      { kind: 'p', text: 'The client and game you pick stay selected as you move between pages, and are remembered in this browser for next time. All Clients and All Games carry over too. A page that needs one client or game shows its usual default until you pick one.' },
+      { kind: 'p', text: 'Date ranges work the same way on Analytics, Reports and the PR Coverage pages: 7D, 30D, 60D, 90D, 12M, All Time, or Custom for your own From and To dates. Some pages add presets of their own, such as YTD or Last Month. The PR Dashboard and PR Timeline have no All Time.' },
       { kind: 'list', items: [
         'Dashboard: high level overview for one client',
         'Sales Timeline: the interactive Gantt chart',
@@ -105,7 +107,7 @@ const SECTIONS: Section[] = [
     id: 'analytics',
     title: 'Analytics',
     blocks: [
-      { kind: 'p', text: 'Performance dashboard for any client. Pick a client, then optionally a product, region, platform, and date preset (All Time, 7D, 30D, 60D, 90D or YTD).' },
+      { kind: 'p', text: 'Performance dashboard for any client. Pick a client, then optionally a product, region, platform, and date range (7D, 30D, 60D, 90D, 12M, All Time, YTD or Custom).' },
       { kind: 'h3', text: 'Where the data comes from' },
       { kind: 'list', items: [
         'Steam: after saving a key in Settings, then Client API Keys, click Auto on the key card and choose a start date and how often to sync. Sync pulls data right away.',

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { Sidebar } from '../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
@@ -220,8 +221,10 @@ export default function ForecastPage() {
   const [clients, setClients] = useState<ClientOption[]>([])
   const [games, setGames] = useState<GameOption[]>([])
   const [gamesFor, setGamesFor] = useState('')
-  const [selectedClient, setSelectedClient] = useState('')
-  const [selectedGame, setSelectedGame] = useState('')
+  // Client and game are shared with the other pages. This page needs both, so it shows the first of each when none is remembered.
+  const scope = useSharedScope({ clients, games, gamesFor, fallbackClient: 'first', fallbackGame: 'first' })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const selectedGame = scope.gameId
 
   const [forecastData, setForecastData] = useState<ForecastData | null>(null)
   const [loading, setLoading] = useState(false)
@@ -248,7 +251,7 @@ export default function ForecastPage() {
   useEffect(() => {
     if (authLoading) return
     supabase.from('clients').select('id, name').order('name').then(({ data }) => {
-      if (data) { setClients(data); if (data.length) setSelectedClient(data[0].id) }
+      if (data) setClients(data)
     })
   }, [authLoading, supabase])
 
@@ -258,7 +261,6 @@ export default function ForecastPage() {
     supabase.from('games').select('id, name, client_id').eq('client_id', selectedClient).order('name').then(({ data }) => {
       if (!current) return
       setGames(data || [])
-      setSelectedGame(data?.[0]?.id || '')
       setGamesFor(selectedClient)
     })
     return () => { current = false }
@@ -330,12 +332,12 @@ export default function ForecastPage() {
             {/* Game select */}
             <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
               <div style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b', marginBottom: '12px' }}>Game</div>
-              <select value={selectedClient} onChange={e => setSelectedClient(e.target.value)}
+              <select value={selectedClient} onChange={e => scope.setClientId(e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12px', marginBottom: '8px' }}>
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
               {clientGames.length > 0 && (
-                <select value={selectedGame} onChange={e => setSelectedGame(e.target.value)}
+                <select value={selectedGame} onChange={e => scope.setGameId(e.target.value)}
                   style={{ width: '100%', padding: '8px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12px' }}>
                   {clientGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>

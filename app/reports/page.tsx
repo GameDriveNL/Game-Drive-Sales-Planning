@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { AnnotationListCard, ComparisonCard, GameBreakdownCard, WishlistGraphCard, compareRange, comparisonRows, eventRows, extrasHtml, type CompareMode, type Comparison, type GameBreakdownRow } from './ReportExtras'
-import { useSearchParams } from 'next/navigation'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../components/DateRangeControl'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import PptxGenJS from 'pptxgenjs'
 import Link from 'next/link'
@@ -69,8 +70,11 @@ interface ReportData {
 }
 
 const DATE_PRESETS = [
+  { label: 'Last 7 Days', value: 'last7' },
   { label: 'Last 30 Days', value: 'last30' },
+  { label: 'Last 60 Days', value: 'last60' },
   { label: 'Last 90 Days', value: 'last90' },
+  { label: 'Last 12 Months', value: 'last12m' },
   { label: 'This Month', value: 'thisMonth' },
   { label: 'Last Month', value: 'lastMonth' },
   { label: 'This Quarter', value: 'thisQuarter' },
@@ -81,14 +85,20 @@ const DATE_PRESETS = [
   { label: 'Custom', value: 'custom' },
 ]
 
+// Presets this page has on top of the shared ones
+const EXTRA_PRESET_VALUES = ['thisMonth', 'lastMonth', 'thisQuarter', 'lastQuarter', 'ytd', 'lastYear']
+
 function getDateRange(preset: string): { from: string; to: string } {
   const now = new Date()
   const y = now.getFullYear(), m = now.getMonth(), d = now.getDate()
   // Local calendar date: toISOString() would shift it a day back east of UTC
   const fmt = (dt: Date) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
   switch (preset) {
+    case 'last7': return { from: fmt(new Date(y, m, d - 7)), to: fmt(now) }
     case 'last30': return { from: fmt(new Date(y, m, d - 30)), to: fmt(now) }
+    case 'last60': return { from: fmt(new Date(y, m, d - 60)), to: fmt(now) }
     case 'last90': return { from: fmt(new Date(y, m, d - 90)), to: fmt(now) }
+    case 'last12m': return { from: fmt(new Date(y, m, d - 365)), to: fmt(now) }
     case 'thisMonth': return { from: fmt(new Date(y, m, 1)), to: fmt(now) }
     case 'lastMonth': return { from: fmt(new Date(y, m - 1, 1)), to: fmt(new Date(y, m, 0)) }
     case 'thisQuarter': { const qStart = new Date(y, Math.floor(m / 3) * 3, 1); return { from: fmt(qStart), to: fmt(now) } }
@@ -130,16 +140,13 @@ interface DataTableResponse {
 
 export default function ReportsPage() {
   const supabase = createClientComponentClient()
-  const searchParams = useSearchParams()
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
   const [games, setGames] = useState<{ id: string; name: string }[]>([])
-  const [selectedClient, setSelectedClient] = useState(() => searchParams.get('client') || '')
-
-  useEffect(() => {
-    const clientParam = searchParams.get('client')
-    if (clientParam) setSelectedClient(clientParam)
-  }, [searchParams])
-  const [selectedGame, setSelectedGame] = useState('')
+  const [gamesFor, setGamesFor] = useState('')
+  // Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games, gamesFor })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const selectedGame = scope.gameId
   const [datePreset, setDatePreset] = useState('last30')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -186,10 +193,12 @@ export default function ReportsPage() {
 
   // Load games when client changes
   useEffect(() => {
-    if (!selectedClient) { setGames([]); return }
+    if (!selectedClient) { setGames([]); setGamesFor(''); return }
+    let current = true
     supabase.from('games').select('id, name').eq('client_id', selectedClient).order('name').then(({ data }) => {
-      if (data) setGames(data)
+      if (current && data) { setGames(data); setGamesFor(selectedClient) }
     })
+    return () => { current = false }
   }, [selectedClient, supabase])
 
   // What the report on screen was loaded for. When the filters no longer match,
@@ -844,36 +853,31 @@ ${social && social.total_posts > 0 ? `
         <div style={filterRow}>
           <div>
             <label style={labelStyle}>Client</label>
-            <select style={selectStyle} value={selectedClient} onChange={e => { setSelectedClient(e.target.value); setSelectedGame(''); resetTableFilters() }}>
+            <select style={selectStyle} value={selectedClient} onChange={e => { scope.setClientId(e.target.value); resetTableFilters() }}>
               <option value="">Select Client...</option>
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
           <div>
             <label style={labelStyle}>Game (optional)</label>
-            <select style={selectStyle} value={selectedGame} onChange={e => { setSelectedGame(e.target.value); resetTableFilters() }}>
+            <select style={selectStyle} value={selectedGame} onChange={e => { scope.setGameId(e.target.value); resetTableFilters() }}>
               <option value="">All Games</option>
               {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           </div>
-          <div>
+          <div style={{ flexBasis: '100%' }}>
             <label style={labelStyle}>Period</label>
-            <select style={selectStyle} value={datePreset} onChange={e => setDatePreset(e.target.value)}>
-              {DATE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
+            <DateRangeControl
+              value={datePreset}
+              onChange={setDatePreset}
+              from={dateFrom}
+              to={dateTo}
+              onFromChange={setDateFrom}
+              onToChange={setDateTo}
+              valueMap={{ '7d': 'last7', '30d': 'last30', '60d': 'last60', '90d': 'last90', '12m': 'last12m' }}
+              extras={DATE_PRESETS.filter(p => EXTRA_PRESET_VALUES.includes(p.value))}
+            />
           </div>
-          {datePreset === 'custom' && (
-            <>
-              <div>
-                <label style={labelStyle}>From</label>
-                <input type="date" style={inputStyle} value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
-              </div>
-              <div>
-                <label style={labelStyle}>To</label>
-                <input type="date" style={inputStyle} value={dateTo} onChange={e => setDateTo(e.target.value)} />
-              </div>
-            </>
-          )}
           <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
             <button style={{ ...btnPrimary, opacity: loading || !selectedClient ? 0.6 : 1 }} onClick={fetchReport} disabled={loading || !selectedClient}>
               {loading ? 'Loading...' : 'Generate Report'}
@@ -883,8 +887,8 @@ ${social && social.total_posts > 0 ? `
                 <label style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Compare with</label>
                 <select style={{ ...selectStyle, minWidth: '190px' }} value={compareMode} onChange={e => setCompareMode(e.target.value as CompareMode)}>
                   <option value="off">No comparison</option>
-                  {datePreset !== 'allTime' && <option value="previous">The period before</option>}
-                  {datePreset !== 'allTime' && <option value="last_year">Same dates last year</option>}
+                  {datePreset !== 'all' && <option value="previous">The period before</option>}
+                  {datePreset !== 'all' && <option value="last_year">Same dates last year</option>}
                   <option value="custom">Other dates</option>
                 </select>
               </div>

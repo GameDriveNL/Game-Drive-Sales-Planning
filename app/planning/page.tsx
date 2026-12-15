@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback, Fragment } from 'react'
+import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { Sidebar } from '../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
@@ -96,7 +97,10 @@ export default function PlanningPage() {
   const supabase = createClientComponentClient()
 
   const [clients, setClients] = useState<Client[]>([])
-  const [selectedClient, setSelectedClient] = useState<string>('')
+  // The client is shared with the other pages. This page needs one, so it shows the first when none is remembered.
+  const scope = useSharedScope({ clients, fallbackClient: 'first' })
+  const selectedClient = scope.ready ? scope.clientId : ''
+  const itemsRequest = useRef(0)
   const [year, setYear] = useState(new Date().getFullYear())
   const [items, setItems] = useState<PlanningItem[]>([])
   const [loading, setLoading] = useState(false)
@@ -127,22 +131,23 @@ export default function PlanningPage() {
   useEffect(() => {
     if (!canView) return
     supabase.from('clients').select('id, name').order('name').then(({ data }) => {
-      if (data) {
-        setClients(data)
-        if (data.length > 0 && !selectedClient) setSelectedClient(data[0].id)
-      }
+      if (data) setClients(data)
     })
   }, [canView]) // eslint-disable-line
 
   // Fetch items
   const fetchItems = useCallback(async () => {
     if (!selectedClient) return
+    const request = ++itemsRequest.current
     setLoading(true)
     try {
       const res = await fetch(`/api/planning?client_id=${selectedClient}&year=${year}`)
-      if (res.ok) setItems(await res.json())
+      if (res.ok) {
+        const data = await res.json()
+        if (request === itemsRequest.current) setItems(data)
+      }
     } catch { /* ignore */ }
-    setLoading(false)
+    if (request === itemsRequest.current) setLoading(false)
   }, [selectedClient, year])
 
   useEffect(() => { fetchItems() }, [fetchItems])
@@ -328,7 +333,7 @@ export default function PlanningPage() {
             {/* Client selector */}
             <select
               value={selectedClient}
-              onChange={e => setSelectedClient(e.target.value)}
+              onChange={e => scope.setClientId(e.target.value)}
               style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white', color: '#1e293b' }}
             >
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

@@ -3,7 +3,7 @@
 // Cache invalidation: 2026-02-11T12:00:00Z - Replaced PageToggle with global Sidebar
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { parseISO, format, addDays } from 'date-fns'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import GanttChart, { CoverageDayData } from '../components/GanttChart'
@@ -52,7 +52,6 @@ function restorableFields(sale: SaleWithDetails) {
 
 export default function GameDriveDashboard() {
   const supabase = createClientComponentClient()
-  const searchParams = useSearchParams()
   const { hasAccess, loading: authLoading, resolveAccess } = useAuth()
   const canEdit = hasAccess('sales_timeline', 'edit')
   const canView = hasAccess('sales_timeline', 'view')
@@ -87,13 +86,13 @@ export default function GameDriveDashboard() {
   const [lastGeneratedVariations, setLastGeneratedVariations] = useState<CalendarVariation[]>([])
   const [clearSalesState, setClearSalesState] = useState<ClearSalesState | null>(null)
   const [editLaunchDateState, setEditLaunchDateState] = useState<EditLaunchDateState | null>(null)
-  const [filterClientId, setFilterClientId] = useState<string>(() => searchParams.get('client') || '')
-
-  useEffect(() => {
-    const clientParam = searchParams.get('client')
-    if (clientParam) setFilterClientId(clientParam)
-  }, [searchParams])
-  const [filterGameId, setFilterGameId] = useState<string>('')
+  // Client and game are shared with the other pages; product and platforms are this page's own
+  const clientOptions = useMemo(() => clients.filter(c => c.sales_planning_enabled !== false), [clients])
+  const gameOptions = useMemo(() => games.filter(g => g.sales_planning_enabled !== false), [games])
+  const scope = useSharedScope({ clients: clientOptions, games: gameOptions })
+  const filterClientId = scope.clientId
+  const filterGameId = scope.gameId
+  const coverageRequest = useRef(0)
   const [filterPlatformIds, setFilterPlatformIds] = useState<Set<string>>(new Set())
   const [platformsExpanded, setPlatformsExpanded] = useState(false)
   const [filterProductId, setFilterProductId] = useState<string>('')  // For version management
@@ -114,7 +113,7 @@ export default function GameDriveDashboard() {
 
   useEffect(() => { fetchData() }, [])
 
-  useEffect(() => { if (showCoverage) fetchCoverageData() }, [showCoverage, filterClientId, filterGameId])
+  useEffect(() => { if (showCoverage && scope.ready) fetchCoverageData() }, [showCoverage, scope.ready, filterClientId, filterGameId])
 
   async function fetchSales() {
     const { data: salesData, error: salesError } = await supabase.from('sales').select(`*, product:products(*, game:games(*, client:clients(*))), platform:platforms(*)`).order('start_date')
@@ -149,6 +148,7 @@ export default function GameDriveDashboard() {
   }
 
   async function fetchCoverageData() {
+    const request = ++coverageRequest.current
     try {
       const params = new URLSearchParams()
       if (filterClientId) params.set('client_id', filterClientId)
@@ -156,6 +156,7 @@ export default function GameDriveDashboard() {
       const res = await fetch(`/api/coverage-timeline?${params.toString()}`)
       if (!res.ok) return
       const data = await res.json()
+      if (request !== coverageRequest.current) return
       const byDate: Record<string, CoverageDayData> = {}
       for (const item of (data.coverage || [])) {
         const dateKey = item.publish_date?.slice(0, 10)
@@ -532,7 +533,7 @@ export default function GameDriveDashboard() {
       }
       const { error } = await supabase.from('clients').delete().eq('id', clientId)
       if (error) throw error
-      if (filterClientId === clientId) setFilterClientId('')
+      if (filterClientId === clientId) scope.clearScope()
       setClients(prev => prev.filter(c => c.id !== clientId))
       setGames(prev => prev.filter(g => g.client_id !== clientId))
       setProducts(prev => prev.filter(p => !gameIds.includes(p.game_id)))
@@ -550,7 +551,7 @@ export default function GameDriveDashboard() {
       }
       const { error } = await supabase.from('games').delete().eq('id', gameId)
       if (error) throw error
-      if (filterGameId === gameId) setFilterGameId('')
+      if (filterGameId === gameId) scope.setGameId('')
       setGames(prev => prev.filter(g => g.id !== gameId))
       setProducts(prev => prev.filter(p => p.game_id !== gameId))
       setSales(prev => prev.filter(s => !productIds.includes(s.product_id)))
@@ -689,8 +690,8 @@ export default function GameDriveDashboard() {
   ].join(' / ')
 
   useEffect(() => {
-    // Clear game filter if it doesn't belong to selected client
-    if (filterClientId && filterGameId) { const game = games.find(g => g.id === filterGameId); if (game && game.client_id !== filterClientId) { setFilterGameId(''); setFilterProductId('') } }
+    // Clear product filter if it doesn't belong to selected client (a game of another client is dropped by useSharedScope)
+    if (filterClientId && filterProductId) { const product = products.find(p => p.id === filterProductId); if (product?.game && product.game.client_id !== filterClientId) { setFilterProductId('') } }
     // Clear product filter if it doesn't belong to selected game
     if (filterGameId && filterProductId) { const product = products.find(p => p.id === filterProductId); if (product && product.game_id !== filterGameId) { setFilterProductId('') } }
     // Also clear version state when no scope filter is active (need either product or client filter for versions)
@@ -720,8 +721,8 @@ export default function GameDriveDashboard() {
       <GapAnalysis sales={countedSales} products={filteredProducts} platforms={platforms} timelineStart={timelineStart} monthCount={monthCount} />
 
       <div className={styles.filters}>
-        <div className={styles.filterGroup}><label>Client:</label><select value={filterClientId} onChange={(e) => { setFilterClientId(e.target.value); setFilterGameId(''); setFilterProductId('') }}><option value="">All Clients</option>{clients.filter(c => c.sales_planning_enabled !== false).map(client => (<option key={client.id} value={client.id}>{client.name}</option>))}</select></div>
-        <div className={styles.filterGroup}><label>Game:</label><select value={filterGameId} onChange={(e) => { setFilterGameId(e.target.value); setFilterProductId('') }}><option value="">All Games</option>{filteredGames.map(game => (<option key={game.id} value={game.id}>{game.name}</option>))}</select></div>
+        <div className={styles.filterGroup}><label>Client:</label><select value={filterClientId} onChange={(e) => { scope.setClientId(e.target.value); setFilterProductId('') }}><option value="">All Clients</option>{clientOptions.map(client => (<option key={client.id} value={client.id}>{client.name}</option>))}</select></div>
+        <div className={styles.filterGroup}><label>Game:</label><select value={filterGameId} onChange={(e) => { scope.setGameId(e.target.value); setFilterProductId('') }}><option value="">All Games</option>{filteredGames.map(game => (<option key={game.id} value={game.id}>{game.name}</option>))}</select></div>
         <div className={styles.filterGroup}><label>Product:</label><select value={filterProductId} onChange={(e) => setFilterProductId(e.target.value)}><option value="">All Products</option>{filteredProducts.map(product => (<option key={product.id} value={product.id}>{product.name}</option>))}</select></div>
         <div className={styles.filterGroup}><label className={styles.checkboxLabel}><input type="checkbox" checked={showEvents} onChange={(e) => setShowEvents(e.target.checked)} />Show Platform Events</label></div>
         <div className={styles.filterGroup}><label className={styles.checkboxLabel}><input type="checkbox" checked={showCoverage} onChange={(e) => setShowCoverage(e.target.checked)} />Show Coverage</label></div>
@@ -757,7 +758,7 @@ export default function GameDriveDashboard() {
             )}
           </div>
         )}
-        {(filterClientId || filterGameId || filterProductId || filterPlatformIds.size < platforms.length) && (<button className={styles.clearFilters} onClick={() => { setFilterClientId(''); setFilterGameId(''); setFilterProductId(''); setFilterPlatformIds(new Set(platforms.map(p => p.id))); setActiveVersionId(null); setActiveVersionSnapshot(null) }}>Clear Filters</button>)}
+        {(filterClientId || filterGameId || filterProductId || filterPlatformIds.size < platforms.length) && (<button className={styles.clearFilters} onClick={() => { scope.clearScope(); setFilterProductId(''); setFilterPlatformIds(new Set(platforms.map(p => p.id))); setActiveVersionId(null); setActiveVersionSnapshot(null) }}>Clear Filters</button>)}
       </div>
 
       {/* Version viewing banner */}

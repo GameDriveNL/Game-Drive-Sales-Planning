@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { Sidebar } from '../../components/Sidebar'
 import { CoverageNav } from '../components/CoverageNav'
@@ -18,9 +19,11 @@ export default function KeywordsPage() {
   const [games, setGames] = useState<Game[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
-  // Filters
-  const [selectedClientId, setSelectedClientId] = useState('')
-  const [selectedGameId, setSelectedGameId] = useState('')
+  // Filters. Client and game are shared with the other pages; this page needs both, so it shows the first of each when none is remembered
+  const scope = useSharedScope({ clients, games, fallbackClient: 'first', fallbackGame: 'first' })
+  const selectedClientId = scope.ready ? scope.clientId : ''
+  const selectedGameId = scope.gameId
+  const keywordsRequest = useRef(0)
   // Q3: toggle to view global blacklist keywords (client_id=null, game_id=null)
   const [showGlobalBlacklist, setShowGlobalBlacklist] = useState(false)
   const [typeFilter, setTypeFilter] = useState<'' | KeywordType>('')
@@ -53,9 +56,6 @@ export default function KeywordsPage() {
         ])
         if (clientsRes.data) {
           setClients(clientsRes.data)
-          if (clientsRes.data.length > 0 && !selectedClientId) {
-            setSelectedClientId(clientsRes.data[0].id)
-          }
         }
         if (gamesRes.data) {
           setGames(gamesRes.data)
@@ -73,28 +73,24 @@ export default function KeywordsPage() {
     return games.filter(g => g.client_id === selectedClientId)
   }, [games, selectedClientId])
 
-  // Auto-select first game when client changes
-  useEffect(() => {
-    if (filteredGames.length > 0) {
-      setSelectedGameId(filteredGames[0].id)
-    } else {
-      setSelectedGameId('')
-    }
-  }, [selectedClientId, filteredGames])
-
   // Fetch keywords when filters change
   const fetchKeywords = useCallback(async () => {
+    // Only the newest request may fill the list
+    const request = ++keywordsRequest.current
     // Q3: when global blacklist view is on, fetch globally-scoped blacklist keywords
     if (showGlobalBlacklist) {
       setIsLoading(true)
       try {
         const params = new URLSearchParams({ global: 'true', keyword_type: 'blacklist' })
         const res = await fetch(`/api/coverage-keywords?${params}`)
-        if (res.ok) setKeywords(await res.json())
+        if (res.ok) {
+          const data = await res.json()
+          if (request === keywordsRequest.current) setKeywords(data)
+        }
       } catch (err) {
         console.error('Failed to fetch global blacklist:', err)
       }
-      setIsLoading(false)
+      if (request === keywordsRequest.current) setIsLoading(false)
       return
     }
     if (!selectedClientId || !selectedGameId) {
@@ -113,12 +109,12 @@ export default function KeywordsPage() {
       const res = await fetch(`/api/coverage-keywords?${params}`)
       if (res.ok) {
         const data = await res.json()
-        setKeywords(data)
+        if (request === keywordsRequest.current) setKeywords(data)
       }
     } catch (err) {
       console.error('Failed to fetch keywords:', err)
     }
-    setIsLoading(false)
+    if (request === keywordsRequest.current) setIsLoading(false)
   }, [selectedClientId, selectedGameId, typeFilter, showGlobalBlacklist])
 
   useEffect(() => {
@@ -335,7 +331,7 @@ export default function KeywordsPage() {
               </label>
               <select
                 value={selectedClientId}
-                onChange={e => setSelectedClientId(e.target.value)}
+                onChange={e => { if (e.target.value) scope.setClientId(e.target.value) }}
                 style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white' }}
               >
                 <option value="">Select a client</option>
@@ -350,7 +346,7 @@ export default function KeywordsPage() {
               </label>
               <select
                 value={selectedGameId}
-                onChange={e => setSelectedGameId(e.target.value)}
+                onChange={e => { if (e.target.value) scope.setGameId(e.target.value) }}
                 disabled={!selectedClientId}
                 style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white' }}
               >

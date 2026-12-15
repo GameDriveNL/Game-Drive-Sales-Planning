@@ -6,6 +6,8 @@ import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import Link from 'next/link'
 import * as XLSX from 'xlsx'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../../components/DateRangeControl'
 import styles from './page.module.css'
 
 interface CoverageRow {
@@ -54,8 +56,11 @@ export default function CampaignReportPage() {
 
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
   const [games, setGames] = useState<{ id: string; name: string; client_id: string }[]>([])
-  const [selectedClient, setSelectedClient] = useState('')
-  const [selectedGame, setSelectedGame] = useState('')
+  // Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games })
+  const selectedClient = scope.clientId
+  const selectedGame = scope.gameId
+  const [datePreset, setDatePreset] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [items, setItems] = useState<CoverageRow[]>([])
@@ -76,6 +81,19 @@ export default function CampaignReportPage() {
     }
     fetchLists()
   }, [canView, supabase])
+
+  const applyDatePreset = (preset: string) => {
+    setDatePreset(preset)
+    // Custom keeps the dates already set, so they can be adjusted
+    if (preset === 'custom') return
+    setLoaded(false)
+    if (preset === 'all') { setDateFrom(''); setDateTo(''); return }
+    const now = new Date()
+    const days: Record<string, number> = { '7d': 7, '30d': 30, '60d': 60, '90d': 90, '12m': 365 }
+    const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    setDateFrom(fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days[preset])))
+    setDateTo(fmt(now))
+  }
 
   const filteredGames = selectedClient
     ? games.filter(g => g.client_id === selectedClient)
@@ -331,7 +349,7 @@ export default function CampaignReportPage() {
               <select
                 className={styles.select}
                 value={selectedClient}
-                onChange={e => { setSelectedClient(e.target.value); setSelectedGame(''); setLoaded(false) }}
+                onChange={e => { scope.setClientId(e.target.value); setLoaded(false) }}
               >
                 <option value="">All Clients</option>
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -342,31 +360,24 @@ export default function CampaignReportPage() {
               <select
                 className={styles.select}
                 value={selectedGame}
-                onChange={e => { setSelectedGame(e.target.value); setLoaded(false) }}
+                onChange={e => { scope.setGameId(e.target.value); setLoaded(false) }}
               >
                 <option value="">All Games</option>
                 {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </div>
             <div className={styles.filterGroup}>
-              <label className={styles.filterLabel}>From</label>
-              <input
-                type="date"
-                className={styles.dateInput}
-                value={dateFrom}
-                onChange={e => { setDateFrom(e.target.value); setLoaded(false) }}
+              <label className={styles.filterLabel}>Date Range</label>
+              <DateRangeControl
+                value={datePreset}
+                onChange={applyDatePreset}
+                from={dateFrom}
+                to={dateTo}
+                onFromChange={date => { setDateFrom(date); setLoaded(false) }}
+                onToChange={date => { setDateTo(date); setLoaded(false) }}
               />
             </div>
-            <div className={styles.filterGroup}>
-              <label className={styles.filterLabel}>To</label>
-              <input
-                type="date"
-                className={styles.dateInput}
-                value={dateTo}
-                onChange={e => { setDateTo(e.target.value); setLoaded(false) }}
-              />
-            </div>
-            <button className={styles.generateBtn} onClick={fetchCoverage} disabled={loading}>
+            <button className={styles.generateBtn} onClick={fetchCoverage} disabled={loading || !scope.ready}>
               {loading ? 'Loading...' : 'Generate'}
             </button>
           </div>

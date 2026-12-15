@@ -4,7 +4,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../components/DateRangeControl'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import styles from './page.module.css'
 import * as XLSX from 'xlsx'
@@ -50,7 +51,6 @@ const LEGACY_LAYOUT_KEY = 'gamedrive-dashboard-layout-v2'
 
 export default function AnalyticsPage() {
   const supabase = createClientComponentClient()
-  const searchParams = useSearchParams()
   const { hasAccess, loading: authLoading, profile } = useAuth()
   const canView = hasAccess('analytics', 'view')
   const canEdit = hasAccess('analytics', 'edit')
@@ -59,15 +59,22 @@ export default function AnalyticsPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [performanceData, setPerformanceData] = useState<PerformanceData[]>([])
   const [summaryStats, setSummaryStats] = useState<SummaryStats | null>(null)
-  const [dateRange, setDateRange] = useState<DateRange>({ start: null, end: null })
+  // Starts on 60D, so no load ever goes out unbounded before the preset is applied
+  const [dateRange, setDateRange] = useState<DateRange>(() => {
+    const end = new Date()
+    const start = new Date(end)
+    start.setDate(start.getDate() - 60)
+    return { start, end }
+  })
   const [selectedDatePreset, setSelectedDatePreset] = useState<string>('60d')
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
   const [selectedProduct, setSelectedProduct] = useState<string>('all')
-  const [selectedClient, setSelectedClient] = useState<string>(() => searchParams.get('client') || 'all')
-
-  useEffect(() => {
-    const clientParam = searchParams.get('client')
-    if (clientParam) setSelectedClient(clientParam)
-  }, [searchParams])
+  const [clients, setClients] = useState<{id: string, name: string}[]>([])
+  // The client is shared with the other pages. This page needs one, so it shows the first when none is remembered.
+  // 'all' here means no client yet.
+  const scope = useSharedScope({ clients, fallbackClient: 'first' })
+  const selectedClient = (scope.ready && scope.clientId) || 'all'
   // Games with wishlist rows for the current filters, including ones with no sales yet
   const [wishlistGames, setWishlistGames] = useState<string[]>([])
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
@@ -85,7 +92,6 @@ export default function AnalyticsPage() {
   // Set of product names whose product_type is 'demo' (for the current client) — used to
   // render a "Demo" badge in the product filter dropdown and on table rows.
   const [demoProductNames, setDemoProductNames] = useState<Set<string>>(new Set())
-  const [clients, setClients] = useState<{id: string, name: string}[]>([])
   const [clientPlatformMap, setClientPlatformMap] = useState<Record<string, string[]>>({})
   const [regions, setRegions] = useState<string[]>([])
   const [platforms, setPlatforms] = useState<string[]>([])
@@ -174,6 +180,7 @@ export default function AnalyticsPage() {
   useEffect(() => {
     let cancelled = false
     setInsights([])
+    if (selectedClient === 'all') return
     const fetchInsights = async () => {
       const params = new URLSearchParams()
       if (selectedClient && selectedClient !== 'all') params.set('client_id', selectedClient)
@@ -227,6 +234,7 @@ export default function AnalyticsPage() {
   useEffect(() => {
     // A slow answer for an earlier client or filter is ignored
     let cancelled = false
+    if (selectedClient === 'all') return
     const fetchWishlistData = async () => {
       try {
         // Build wishlist query with filters
@@ -416,14 +424,10 @@ export default function AnalyticsPage() {
 
       if (allClients && allClients.length > 0) {
         setClients(allClients)
-        // Auto-select first client for faster initial load
-        if (allClients.length > 0 && selectedClient === 'all') {
-          setSelectedClient(allClients[0].id)
-        }
       }
     }
     fetchClients()
-  }, [supabase]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [supabase])
 
   // Fetch committed version for the selected client
   useEffect(() => {
@@ -506,7 +510,7 @@ export default function AnalyticsPage() {
   // Only the newest load may put its answer on screen
   const performanceRequest = useRef(0)
   const fetchPerformanceData = useCallback(async () => {
-    // Wait until a specific client is selected (set by fetchClients on mount)
+    // Wait until a specific client is selected
     if (selectedClient === 'all') return
     const request = ++performanceRequest.current
 
@@ -1156,6 +1160,10 @@ export default function AnalyticsPage() {
         start = new Date(today)
         start.setDate(start.getDate() - 90)
         break
+      case '12m':
+        start = new Date(today)
+        start.setDate(start.getDate() - 365)
+        break
       case 'ytd':
         start = new Date(today.getFullYear(), 0, 1)
         break
@@ -1167,6 +1175,22 @@ export default function AnalyticsPage() {
 
     setSelectedDatePreset(preset)
     setDateRange({ start, end })
+  }
+
+  // Dates go to the database as their UTC day, so custom dates are held at noon UTC
+  const applyCustomRange = (from: string, to: string) => {
+    setCustomFrom(from)
+    setCustomTo(to)
+    if (!from || !to || from > to) return
+    setDateRange({ start: new Date(`${from}T12:00:00Z`), end: new Date(`${to}T12:00:00Z`) })
+  }
+
+  const chooseDatePreset = (preset: string) => {
+    if (preset !== 'custom') { setPresetDateRange(preset); return }
+    // Custom opens on the dates already on screen, so nothing reloads until they are changed
+    setCustomFrom(dateRange.start ? dateRange.start.toISOString().split('T')[0] : '')
+    setCustomTo((dateRange.end || new Date()).toISOString().split('T')[0])
+    setSelectedDatePreset('custom')
   }
 
   const maxDailyRevenue = useMemo(() => 
@@ -1291,11 +1315,6 @@ export default function AnalyticsPage() {
     load()
     return () => { stale = true }
   }, [supabase, profile?.id])
-
-  // Set initial date range to 60D on mount
-  useEffect(() => {
-    setPresetDateRange('60d')
-  }, [])
 
   // Render stat widget
   const renderStatWidget = (widget: DashboardWidget) => {
@@ -3088,7 +3107,7 @@ export default function AnalyticsPage() {
             ) : (
               <>
                 <Link
-                  href={selectedClient !== 'all' ? `/analytics/wishlists?client=${selectedClient}` : '/analytics/wishlists'}
+                  href={selectedClient !== 'all' && !scope.isFallback ? `/analytics/wishlists?client=${selectedClient}` : '/analytics/wishlists'}
                   className={styles.editButton}
                   style={{ textDecoration: 'none' }}
                   title="Track wishlists, bundles, and demo-to-wishlist conversion"
@@ -3135,20 +3154,21 @@ export default function AnalyticsPage() {
         <div className={styles.filtersBar}>
           <div className={styles.filterGroup}>
             <label className={styles.filterLabel}>Date Range</label>
-            <div className={styles.datePresets}>
-              <button className={`${styles.presetButton} ${selectedDatePreset === 'all' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('all')}>All Time</button>
-              <button className={`${styles.presetButton} ${selectedDatePreset === '7d' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('7d')}>7D</button>
-              <button className={`${styles.presetButton} ${selectedDatePreset === '30d' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('30d')}>30D</button>
-              <button className={`${styles.presetButton} ${selectedDatePreset === '60d' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('60d')}>60D</button>
-              <button className={`${styles.presetButton} ${selectedDatePreset === '90d' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('90d')}>90D</button>
-              <button className={`${styles.presetButton} ${selectedDatePreset === 'ytd' ? styles.presetActive : ''}`} onClick={() => setPresetDateRange('ytd')}>YTD</button>
-            </div>
+            <DateRangeControl
+              value={selectedDatePreset}
+              onChange={chooseDatePreset}
+              from={customFrom}
+              to={customTo}
+              onFromChange={date => applyCustomRange(date, customTo)}
+              onToChange={date => applyCustomRange(customFrom, date)}
+              extras={[{ value: 'ytd', label: 'YTD' }]}
+            />
           </div>
 
           <div className={styles.filterGroup}>
             <label className={styles.filterLabel}>Client</label>
             <select className={styles.filterSelect} value={selectedClient} onChange={(e) => {
-              setSelectedClient(e.target.value)
+              scope.setClientId(e.target.value)
               setSelectedProduct('all')
               setSelectedRegion('all')
               setSelectedPlatform('all')
@@ -3359,7 +3379,7 @@ export default function AnalyticsPage() {
                   There are no sales for this selection. There is wishlist data for {wishlistGames.filter(name => selectedProduct === 'all' || name === selectedProduct).join(', ')}.
                 </p>
                 <Link
-                  href={`/analytics/wishlists?client=${selectedClient}`}
+                  href={scope.isFallback ? '/analytics/wishlists' : `/analytics/wishlists?client=${selectedClient}`}
                   className={styles.emptyButton}
                   style={{ textDecoration: 'none' }}
                 >

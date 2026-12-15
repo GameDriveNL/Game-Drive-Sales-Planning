@@ -6,6 +6,8 @@ import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
 import { CoverageNav } from '../components/CoverageNav'
 import * as XLSX from 'xlsx'
+import { useSharedScope } from '@/lib/hooks/useSharedScope'
+import DateRangeControl from '../../components/DateRangeControl'
 
 const SOCIAL_SOURCE_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
 
@@ -98,8 +100,10 @@ export default function CoverageReportPage() {
   // Filter state
   const [clients, setClients] = useState<{ id: string; name: string }[]>([])
   const [games, setGames] = useState<{ id: string; name: string; client_id: string; slug: string | null; public_feed_enabled: boolean | null; public_feed_password: string | null }[]>([])
-  const [selectedClient, setSelectedClient] = useState('')
-  const [selectedGame, setSelectedGame] = useState('')
+  // Client and game are shared with the other pages
+  const scope = useSharedScope({ clients, games })
+  const selectedClient = scope.clientId
+  const selectedGame = scope.gameId
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [datePreset, setDatePreset] = useState('all')
@@ -150,7 +154,8 @@ export default function CoverageReportPage() {
 
   // Fetch annotations for the report
   useEffect(() => {
-    if (!canView) return
+    if (!canView || !scope.ready) return
+    let current = true
     const params = new URLSearchParams()
     if (selectedClient) params.set('client_id', selectedClient)
     if (selectedGame) params.set('game_id', selectedGame)
@@ -159,15 +164,28 @@ export default function CoverageReportPage() {
     params.set('confidence', 'confirmed')
     fetch(`/api/pr-annotations?${params}`)
       .then(r => r.ok ? r.json() : { data: [] })
-      .then(json => setAnnotations(json.data || []))
-      .catch(() => setAnnotations([]))
-  }, [canView, selectedClient, selectedGame, dateFrom, dateTo])
+      .then(json => { if (current) setAnnotations(json.data || []) })
+      .catch(() => { if (current) setAnnotations([]) })
+    return () => { current = false }
+  }, [canView, scope.ready, selectedClient, selectedGame, dateFrom, dateTo])
 
   // Apply date preset
   const applyDatePreset = (preset: string) => {
     setDatePreset(preset)
     const now = new Date()
     switch (preset) {
+      case 'last_7':
+        setDateFrom(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).toISOString().split('T')[0])
+        setDateTo(now.toISOString().split('T')[0])
+        break
+      case 'last_60':
+        setDateFrom(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 60).toISOString().split('T')[0])
+        setDateTo(now.toISOString().split('T')[0])
+        break
+      case 'last_12m':
+        setDateFrom(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 365).toISOString().split('T')[0])
+        setDateTo(now.toISOString().split('T')[0])
+        break
       case 'last_30':
         setDateFrom(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30).toISOString().split('T')[0])
         setDateTo(now.toISOString().split('T')[0])
@@ -195,6 +213,9 @@ export default function CoverageReportPage() {
       case 'ytd':
         setDateFrom(new Date(now.getFullYear(), 0, 1).toISOString().split('T')[0])
         setDateTo(now.toISOString().split('T')[0])
+        break
+      case 'custom':
+        // Keeps the dates already set, so they can be adjusted
         break
       default:
         setDateFrom('')
@@ -790,12 +811,12 @@ export default function CoverageReportPage() {
           }}>
             <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#1e293b', marginBottom: '16px' }}>Report Filters</h3>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', marginBottom: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>Client</label>
                 <select
                   value={selectedClient}
-                  onChange={e => { setSelectedClient(e.target.value); setSelectedGame('') }}
+                  onChange={e => scope.setClientId(e.target.value)}
                   style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white' }}
                 >
                   <option value="">All Clients</option>
@@ -806,34 +827,17 @@ export default function CoverageReportPage() {
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>Game</label>
                 <select
                   value={selectedGame}
-                  onChange={e => setSelectedGame(e.target.value)}
+                  onChange={e => scope.setGameId(e.target.value)}
                   style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white' }}
                 >
                   <option value="">All Games</option>
                   {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>Date Preset</label>
-                <select
-                  value={datePreset}
-                  onChange={e => applyDatePreset(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white' }}
-                >
-                  <option value="all">All Time</option>
-                  <option value="last_30">Last 30 Days</option>
-                  <option value="last_90">Last 90 Days</option>
-                  <option value="this_month">This Month</option>
-                  <option value="last_month">Last Month</option>
-                  <option value="this_quarter">This Quarter</option>
-                  <option value="ytd">Year to Date</option>
-                  <option value="custom">Custom Range</option>
-                </select>
-              </div>
               <div style={{ display: 'flex', alignItems: 'flex-end' }}>
                 <button
                   onClick={fetchReport}
-                  disabled={loading}
+                  disabled={loading || !scope.ready}
                   style={{
                     width: '100%', padding: '8px 16px',
                     backgroundColor: loading ? '#f4a4ab' : '#b8232f',
@@ -847,20 +851,24 @@ export default function CoverageReportPage() {
               </div>
             </div>
 
-            {datePreset === 'custom' && (
-              <div style={{ display: 'flex', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>From</label>
-                  <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
-                    style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>To</label>
-                  <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
-                    style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px' }} />
-                </div>
-              </div>
-            )}
+            <div style={{ marginBottom: '12px' }}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#64748b', marginBottom: '4px' }}>Date Range</label>
+              <DateRangeControl
+                value={datePreset}
+                onChange={applyDatePreset}
+                from={dateFrom}
+                to={dateTo}
+                onFromChange={setDateFrom}
+                onToChange={setDateTo}
+                valueMap={{ '7d': 'last_7', '30d': 'last_30', '60d': 'last_60', '90d': 'last_90', '12m': 'last_12m' }}
+                extras={[
+                  { value: 'this_month', label: 'This Month' },
+                  { value: 'last_month', label: 'Last Month' },
+                  { value: 'this_quarter', label: 'This Quarter' },
+                  { value: 'ytd', label: 'YTD' },
+                ]}
+              />
+            </div>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
               <input type="checkbox" checked={includeAllStatus} onChange={e => setIncludeAllStatus(e.target.checked)}
