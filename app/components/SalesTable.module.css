@@ -533,3 +533,21 @@
     width: 100%;
   }
 }
+
+/* Denied by the platform: kept for reference, crossed out */
+.deniedRow td {
+  color: #94a3b8;
+}
+
+.struck {
+  text-decoration: line-through;
+}
+
+.deniedReason {
+  display: block;
+  max-width: 260px;
+  margin-top: 2px;
+  font-size: 0.6875rem;
+  color: #991b1b;
+  white-space: normal;
+}

@@ -6,6 +6,7 @@ import { format, parseISO, addDays, differenceInDays } from 'date-fns'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { SaleWithDetails } from '@/lib/types'
 import { computeSaleTemporalStatus, getTemporalStatusLabel, getTemporalStatusColor } from '@/lib/dateUtils'
+import { isDenied } from '@/lib/sale-stage'
 import styles from './SaleBlock.module.css'
 
 interface SaleBlockProps {
@@ -55,6 +56,8 @@ export default function SaleBlock({
     edge: 'left' | 'right'
   } | null>(null)
   
+  const denied = isDenied(sale)
+
   // Use optimistic position if provided, otherwise use actual position
   const displayLeft = optimisticLeft !== undefined ? optimisticLeft : left
   
@@ -71,8 +74,8 @@ export default function SaleBlock({
     width: Math.max(dayWidth, displayWidth), // Minimum 1 day width
     backgroundColor: sale.platform?.color_hex || '#3b82f6',
     transform: CSS.Translate.toString(transform),
-    opacity: isDragging ? 0.7 : 1,
-    zIndex: isDragging || isResizing ? 100 : isSelected ? 10 : 5,
+    opacity: isDragging ? 0.7 : denied ? 0.55 : 1,
+    zIndex: isDragging || isResizing ? 100 : isSelected ? 10 : denied ? 4 : 5,
     cursor: isDragging ? 'grabbing' : isResizing ? 'ew-resize' : 'grab',
     boxShadow: isSelected ? `0 0 0 2px white, 0 0 0 4px ${sale.platform?.color_hex || '#3b82f6'}` : undefined,
   }
@@ -81,6 +84,7 @@ export default function SaleBlock({
   const endDate = parseISO(sale.end_date)
 
   const displayName = sale.sale_name || 'Custom Sale'
+  const deniedReason = denied ? (sale.comment || sale.notes || '') : ''
   const discountText = sale.discount_percentage ? `-${sale.discount_percentage}%` : ''
 
   // D10: flag sales dragged/resized longer than the platform's recommended max —
@@ -105,7 +109,9 @@ export default function SaleBlock({
     : sale.is_submitted || sale.status === 'submitted'
       ? { label: 'Submitted', color: '#b45309' }
       : { label: 'Drafted', color: '#64748b' }
-  const workflowBadge = temporalStatus === 'ended' ? undefined : submission
+  const workflowBadge = denied
+    ? { label: 'Denied', color: '#991b1b' }
+    : temporalStatus === 'ended' ? undefined : submission
 
   const handleClick = (e: React.MouseEvent) => {
     // Only trigger if not dragging/resizing and click target is not a button or handle
@@ -265,11 +271,11 @@ export default function SaleBlock({
     <>
       <div
         ref={setNodeRef}
-        className={`${styles.saleBlock} ${isDragging ? styles.dragging : ''} ${isResizing ? styles.resizing : ''} ${isSelected ? styles.selected : ''} ${exceedsMaxDays ? styles.exceedsMaxDays : ''} ${displayWidth < 90 ? styles.narrow : ''}`}
+        className={`${styles.saleBlock} ${isDragging ? styles.dragging : ''} ${isResizing ? styles.resizing : ''} ${isSelected ? styles.selected : ''} ${exceedsMaxDays ? styles.exceedsMaxDays : ''} ${displayWidth < 90 ? styles.narrow : ''} ${denied ? styles.denied : ''}`}
         style={style}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
-        title={`${displayName}\n${format(startDate, 'MMM d')} - ${format(endDate, 'MMM d, yyyy')}\n${sale.platform?.name || 'Unknown Platform'}\n${discountText}${exceedsMaxDays ? `\n⚠️ Exceeds ${sale.platform?.name}'s recommended max of ${sale.platform?.max_sale_days} days (${exclusiveDays} days)` : ''}\nClick to edit • Ctrl/⌘+Click to select • Right-click for menu`}
+        title={`${displayName}\n${format(startDate, 'MMM d')} - ${format(endDate, 'MMM d, yyyy')}\n${sale.platform?.name || 'Unknown Platform'}\n${discountText}${denied ? `\nDenied${deniedReason ? `: ${deniedReason}` : ''}` : ''}${exceedsMaxDays ? `\n⚠️ Exceeds ${sale.platform?.name}'s recommended max of ${sale.platform?.max_sale_days} days (${exclusiveDays} days)` : ''}\nClick to edit • Ctrl/⌘+Click to select • Right-click for menu`}
       >
         {/* Left resize handle */}
         {onResize && (
@@ -286,25 +292,28 @@ export default function SaleBlock({
         >
           <span className={styles.saleName}>
             {exceedsMaxDays && <span className={styles.maxDaysWarningIcon}>⚠️</span>}
-            {displayName} {discountText}
-          </span>
-          
-          {/* Show computed temporal status (Upcoming/Live/Ended) based on dates */}
-          <span
-            className={styles.statusBadge}
-            style={{ backgroundColor: temporalStatusColor }}
-            title={`Sale dates: ${sale.start_date} to ${sale.end_date}`}
-          >
-            {temporalStatusLabel}
+            {displayName}{deniedReason ? ` (${deniedReason})` : ''}
           </span>
 
-          {/* After the date badge, and shortened to one letter on short blocks,
-              so it never pushes Upcoming/Live out of view */}
+          {discountText && <span className={styles.discountBadge}>{discountText}</span>}
+
+          {/* Upcoming and Ended are clear from the block's position; only Live is called out */}
+          {temporalStatus === 'live' && !denied && (
+            <span
+              className={styles.statusBadge}
+              style={{ backgroundColor: temporalStatusColor }}
+              title={`Sale dates: ${sale.start_date} to ${sale.end_date}`}
+            >
+              {temporalStatusLabel}
+            </span>
+          )}
+
+          {/* Shortened to one letter on short blocks, so it never pushes the discount out of view */}
           {workflowBadge && (
             <span
               className={styles.statusBadge}
               style={{ backgroundColor: workflowBadge.color }}
-              title={`${workflowBadge.label}. Set with Submitted? and Confirmed? on the sale`}
+              title={denied ? `Denied${deniedReason ? `: ${deniedReason}` : ''}` : `${workflowBadge.label}. Set with Submitted? and Confirmed? on the sale`}
             >
               {displayWidth < 140 ? workflowBadge.label.charAt(0) : workflowBadge.label}
             </span>

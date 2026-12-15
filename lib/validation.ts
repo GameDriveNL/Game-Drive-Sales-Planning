@@ -1,6 +1,7 @@
 import { Sale, Platform, ValidationResult } from './types'
 import { addDays, isBefore, isAfter } from 'date-fns'
 import { normalizeToLocalDate, calculateCooldownEnd } from './dateUtils'
+import { isDenied } from './sale-stage'
 
 export function validateSale(
   newSale: {
@@ -9,6 +10,7 @@ export function validateSale(
     start_date: string
     end_date: string
     sale_type?: 'custom' | 'seasonal' | 'festival' | 'special'
+    submission_status?: string | null
   },
   existingSales: Sale[],
   platform: Platform,
@@ -22,7 +24,9 @@ export function validateSale(
   const newEnd = normalizeToLocalDate(newSale.end_date)
   
   // Filter to same product + platform, excluding the sale being edited
-  const relevantSales = existingSales.filter(sale => 
+  // A denied sale never runs, so it neither conflicts nor blocks anything
+  const relevantSales = isDenied(newSale) ? [] : existingSales.filter(sale => 
+    !isDenied(sale) &&
     sale.product_id === newSale.product_id &&
     sale.platform_id === newSale.platform_id &&
     sale.id !== excludeSaleId

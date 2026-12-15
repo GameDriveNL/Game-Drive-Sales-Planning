@@ -11,6 +11,9 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { addDays, format } from 'date-fns'
+import * as XLSX from 'xlsx'
+import PasteSchedule from './PasteSchedule'
+import { isDenied, stageLabel } from '@/lib/sale-stage'
 import { Client, Platform, PlatformEvent, Product, Game, Sale, SaleWithDetails } from '@/lib/types'
 import { validateSale } from '@/lib/validation'
 import { takesPart } from '@/lib/platform-sales'
@@ -31,6 +34,8 @@ interface Props {
   /** True while a saved calendar version is on screen: live sales must not change then */
   viewingVersion: boolean
   onAddSales: (sales: Omit<Sale, 'id' | 'created_at'>[]) => Promise<void>
+  /** Saves a change to one product sale, with undo */
+  onUpdateSale: (saleId: string, updates: Partial<Sale>) => Promise<void>
   onEventsChanged: () => Promise<void> | void
 }
 
@@ -48,15 +53,115 @@ function saleTypeFor(event: PlatformEvent): NonNullable<Sale['sale_type']> {
   return event.requires_cooldown ? 'custom' : 'special'
 }
 
-function stageLabel(sale: SaleWithDetails) {
-  if (sale.is_confirmed || sale.status === 'confirmed') return 'Approved'
-  if (sale.is_submitted || sale.status === 'submitted') return 'Submitted'
-  return 'Drafted'
+function exportPlatformSales(rows: { event: PlatformEvent; joined: SaleWithDetails[] }[], platformById: Map<string, Platform>) {
+  const wb = XLSX.utils.book_new()
+  const days = (start: string, end: string) => Math.round((normalizeToLocalDate(end).getTime() - normalizeToLocalDate(start).getTime()) / 86400000)
+  const events = XLSX.utils.aoa_to_sheet([
+    ['Platform', 'Platform sale', 'Start date', 'End date', 'Days', 'Notes', 'Sales included'],
+    ...rows.map(({ event, joined }) => [
+      platformById.get(event.platform_id)?.name || '', event.name, event.start_date, event.end_date,
+      days(event.start_date, event.end_date), event.notes || '', joined.filter(s => !isDenied(s)).length
+    ])
+  ])
+  events['!cols'] = [18, 38, 12, 12, 6, 45, 14].map(wch => ({ wch }))
+  XLSX.utils.book_append_sheet(wb, events, 'Platform sales')
+
+  const products = rows.flatMap(({ event, joined }) => joined.map(s => [
+    platformById.get(event.platform_id)?.name || '', event.name,
+    s.product?.game?.client?.name || '', s.product?.name || '',
+    s.start_date, s.end_date,
+    s.discount_percentage != null ? `${s.discount_percentage}%` : '',
+    s.deadline_date || '', stageLabel(s), s.comment || s.notes || ''
+  ]))
+  if (products.length > 0) {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['Platform', 'Platform sale', 'Client', 'Product', 'Start date', 'End date', 'Discount %', 'Submission deadline', 'Status', 'Comment'],
+      ...products
+    ])
+    sheet['!cols'] = [18, 38, 20, 28, 12, 12, 10, 18, 11, 35].map(wch => ({ wch }))
+    XLSX.utils.book_append_sheet(wb, sheet, 'Products included')
+  }
+
+  XLSX.writeFile(wb, `platform_sales_${format(new Date(), 'yyyy-MM-dd')}.xlsx`)
 }
 
-export default function PlatformSales({ platformEvents, platforms, sales, products, filterClientId, filterGameId, filterProductId, canEdit, viewingVersion, onAddSales, onEventsChanged }: Props) {
+/** Discount and submission deadline of one sale, saved when the field is left */
+function SaleFields({ sale, editable, onUpdate, onError }: { sale: SaleWithDetails; editable: boolean; onUpdate: Props['onUpdateSale']; onError: (message: string | null) => void }) {
+  const savedDiscount = sale.discount_percentage != null ? String(Number(sale.discount_percentage)) : ''
+  const savedDeadline = sale.deadline_date?.slice(0, 10) || ''
+  const [discount, setDiscount] = useState(savedDiscount)
+  const [deadline, setDeadline] = useState(savedDeadline)
+  // Follows changes made elsewhere, including undo
+  useEffect(() => { setDiscount(savedDiscount) }, [savedDiscount])
+  useEffect(() => { setDeadline(savedDeadline) }, [savedDeadline])
+
+  function saveDiscount() {
+    const text = discount.trim()
+    if (text === savedDiscount) return
+    const value = text === '' ? null : Number(text)
+    if (value !== null && (!Number.isInteger(value) || value < 0 || value > 100)) {
+      onError('Discount must be a whole number from 0 to 100.')
+      setDiscount(savedDiscount)
+      return
+    }
+    onError(null)
+    onUpdate(sale.id, { discount_percentage: value } as unknown as Partial<Sale>)
+  }
+
+  function saveDeadline() {
+    if (deadline === savedDeadline) return
+    if (deadline && !isValidPlanningDate(deadline)) {
+      onError('Please enter a valid deadline date.')
+      setDeadline(savedDeadline)
+      return
+    }
+    onError(null)
+    onUpdate(sale.id, { deadline_date: deadline || null })
+  }
+
+  if (!editable) {
+    return (
+      <>
+        <td>{savedDiscount !== '' ? `${savedDiscount}%` : 'Not set'}</td>
+        <td>{savedDeadline ? day(savedDeadline) : 'Not set'}</td>
+      </>
+    )
+  }
+  return (
+    <>
+      <td>
+        <span className={styles.discountCell}>
+          <input
+            className={`${styles.cellInput} ${styles.discountInput}`}
+            type="number" min={0} max={100} value={discount} placeholder="Not set"
+            aria-label={`Discount for ${sale.product?.name || 'this sale'}`}
+            onChange={e => setDiscount(e.target.value)}
+            onBlur={saveDiscount}
+            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          />%
+        </span>
+      </td>
+      <td>
+        <input
+          className={styles.cellInput}
+          type="date" value={deadline}
+          aria-label={`Submission deadline for ${sale.product?.name || 'this sale'}`}
+          onChange={e => setDeadline(e.target.value)}
+          onBlur={saveDeadline}
+          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+        />
+      </td>
+    </>
+  )
+}
+
+export default function PlatformSales({ platformEvents, platforms, sales, products, filterClientId, filterGameId, filterProductId, canEdit, viewingVersion, onAddSales, onUpdateSale, onEventsChanged }: Props) {
   const [showPast, setShowPast] = useState(false)
   const [showForm, setShowForm] = useState(false)
+  const [showPaste, setShowPaste] = useState(false)
+  // Empty means every platform
+  const [platformFilter, setPlatformFilter] = useState<Set<string>>(new Set())
+  const [search, setSearch] = useState('')
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   // Blocks a second click that arrives before the disabled button has rendered
@@ -79,6 +184,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
   const rows = useMemo(() => {
     const list = platformEvents
       .filter(e => showPast || computeSaleTemporalStatus(e.start_date, e.end_date) !== 'ended')
+      .filter(e => platformFilter.size === 0 || platformFilter.has(e.platform_id))
+      .filter(e => !search.trim() || e.name.toLowerCase().includes(search.trim().toLowerCase()))
       .sort((a, b) => a.start_date.localeCompare(b.start_date))
     // Past sales read newest first
     if (showPast) list.reverse()
@@ -90,7 +197,21 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
         (!filterProductId || s.product_id === filterProductId))
       return { event, joined }
     })
-  }, [platformEvents, sales, showPast, filterClientId, filterGameId, filterProductId])
+  }, [platformEvents, sales, showPast, platformFilter, search, filterClientId, filterGameId, filterProductId])
+
+  // Only platforms that have a platform sale are worth a filter button
+  const filterPlatforms = useMemo(() => {
+    const used = new Set(platformEvents.map(e => e.platform_id))
+    return platforms.filter(p => used.has(p.id))
+  }, [platformEvents, platforms])
+
+  function togglePlatformFilter(id: string) {
+    setPlatformFilter(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
 
   async function createPlatformSale() {
     if (!isValidPlanningDate(form.start_date) || !isValidPlanningDate(form.end_date)) {
@@ -154,7 +275,8 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       const listed = product.product_platforms
       if (listed && listed.length > 0 && !listed.some(pp => pp.platform_id === event.platform_id)) continue
 
-      let blocked: string | null = sales.some(s => s.product_id === product.id && takesPart(s, event)) ? 'already in' : null
+      const taken = sales.filter(s => s.product_id === product.id && takesPart(s, event))
+      let blocked: string | null = taken.length === 0 ? null : taken.every(isDenied) ? 'denied' : 'already in'
       if (!blocked) {
         // Without cooldown rules only a direct overlap still blocks
         const rules = event.requires_cooldown === false ? { ...platform, cooldown_days: 0 } : platform
@@ -227,11 +349,39 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
         </div>
         <div className={styles.headActions}>
           <label className={styles.check}><input type="checkbox" checked={showPast} onChange={e => setShowPast(e.target.checked)} /> Show past</label>
-          {canEdit && <button className={styles.primary} onClick={() => { setShowForm(v => !v); setError(null) }}>{showForm ? 'Close' : '+ New platform sale'}</button>}
+          <button className={styles.secondary} disabled={rows.length === 0} title="Excel file with the platform sales listed below" onClick={() => exportPlatformSales(rows, platformById)}>Export</button>
+          {canEdit && <button className={styles.secondary} onClick={() => { setShowPaste(v => !v); setShowForm(false); setError(null) }}>{showPaste ? 'Close' : 'Paste a schedule'}</button>}
+          {canEdit && <button className={styles.primary} onClick={() => { setShowForm(v => !v); setShowPaste(false); setError(null) }}>{showForm ? 'Close' : '+ New platform sale'}</button>}
         </div>
       </div>
 
+      {filterPlatforms.length > 0 && (
+        <div className={styles.filters}>
+          <button type="button" className={`${styles.chip} ${platformFilter.size === 0 ? styles.chipActive : ''}`} onClick={() => setPlatformFilter(new Set())}>All platforms</button>
+          {filterPlatforms.map(p => (
+            <button key={p.id} type="button" className={`${styles.chip} ${platformFilter.has(p.id) ? styles.chipActive : ''}`} aria-pressed={platformFilter.has(p.id)} onClick={() => togglePlatformFilter(p.id)}>
+              <span className={styles.dot} style={{ backgroundColor: p.color_hex || '#666' }} />
+              {p.name}
+            </button>
+          ))}
+          <input className={styles.search} type="search" value={search} placeholder="Search by name, e.g. seasonal" onChange={e => setSearch(e.target.value)} />
+        </div>
+      )}
+
       {error && <div className={styles.error}>{error}</div>}
+
+      {showPaste && canEdit && (
+        <PasteSchedule
+          platforms={platforms}
+          platformEvents={platformEvents}
+          onEventsChanged={onEventsChanged}
+          onDone={platformId => {
+            setShowPaste(false)
+            setSearch('')
+            setPlatformFilter(prev => prev.size === 0 || prev.has(platformId) ? prev : new Set([...Array.from(prev), platformId]))
+          }}
+        />
+      )}
 
       {showForm && (
         <div className={styles.form}>
@@ -259,13 +409,15 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
       )}
 
       {rows.length === 0 && (
-        <p className={styles.empty}>{showPast ? 'No platform sales yet.' : 'No current or upcoming platform sales. Add one, or tick "Show past".'}</p>
+        <p className={styles.empty}>{platformFilter.size > 0 || search.trim() ? 'No platform sales match this filter.' : showPast ? 'No platform sales yet.' : 'No current or upcoming platform sales. Add one, or tick "Show past".'}</p>
       )}
 
       {rows.map(({ event, joined }) => {
         const platform = platformById.get(event.platform_id)
         const status = computeSaleTemporalStatus(event.start_date, event.end_date)
-        const clientCount = new Set(joined.map(s => s.product?.game?.client_id)).size
+        const counted = joined.filter(s => !isDenied(s))
+        const clientCount = new Set(counted.map(s => s.product?.game?.client_id)).size
+        const nextDeadline = counted.map(s => s.deadline_date).filter((d): d is string => !!d).sort()[0]
         const open = openId === event.id
         const adding = addingId === event.id
         return (
@@ -276,11 +428,11 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                 <span className={styles.dot} style={{ backgroundColor: platform?.color_hex || '#666' }} />
                 <span className={styles.cardText}>
                   <strong>{event.name}</strong>
-                  <span className={styles.meta}>{platform?.name || 'Unknown platform'} · {day(event.start_date)} to {day(event.end_date)}</span>
+                  <span className={styles.meta}>{platform?.name || 'Unknown platform'} · {day(event.start_date)} to {day(event.end_date)}{nextDeadline ? ` · Deadline ${day(nextDeadline)}` : ''}</span>
                 </span>
                 <span className={styles.badge} style={{ backgroundColor: getTemporalStatusColor(status) }}>{getTemporalStatusLabel(status)}</span>
                 <span className={styles.count}>
-                  {joined.length === 0 ? 'No products yet' : `${joined.length} sale${joined.length === 1 ? '' : 's'}, ${clientCount} client${clientCount === 1 ? '' : 's'}`}
+                  {counted.length === 0 ? 'No products yet' : `${counted.length} sale${counted.length === 1 ? '' : 's'}, ${clientCount} client${clientCount === 1 ? '' : 's'}`}
                 </span>
               </button>
               {canEdit && status !== 'ended' && platform && (
@@ -295,22 +447,27 @@ export default function PlatformSales({ platformEvents, platforms, sales, produc
                 {event.notes && <p className={styles.notes}>{event.notes}</p>}
 
                 {joined.length > 0 ? (
+                  <div className={styles.tableScroll}>
                   <table className={styles.table}>
-                    <thead><tr><th>Client</th><th>Product</th><th>Dates</th><th>Discount</th><th>Stage</th></tr></thead>
+                    <thead><tr><th>Client</th><th>Product</th><th>Dates</th><th>Discount</th><th>Deadline</th><th>Stage</th></tr></thead>
                     <tbody>
                       {[...joined]
                         .sort((a, b) => (a.product?.game?.client?.name || '').localeCompare(b.product?.game?.client?.name || '') || (a.product?.name || '').localeCompare(b.product?.name || ''))
                         .map(s => (
-                          <tr key={s.id}>
+                          <tr key={s.id} className={isDenied(s) ? styles.denied : undefined}>
                             <td>{s.product?.game?.client?.name || 'Unknown'}</td>
                             <td>{s.product?.name || 'Unknown'}</td>
                             <td>{day(s.start_date)} to {day(s.end_date)}</td>
-                            <td>{s.discount_percentage != null ? `${s.discount_percentage}%` : 'Not set'}</td>
-                            <td>{stageLabel(s)}</td>
+                            <SaleFields sale={s} editable={canEdit && !viewingVersion} onUpdate={onUpdateSale} onError={setError} />
+                            <td>
+                              {stageLabel(s)}
+                              {isDenied(s) && (s.comment || s.notes) ? <span className={styles.deniedReason}>{s.comment || s.notes}</span> : null}
+                            </td>
                           </tr>
                         ))}
                     </tbody>
                   </table>
+                  </div>
                 ) : (
                   <p className={styles.empty}>No product on {platform?.name || 'this platform'} has a sale for these dates{filtered ? ' within the current filters' : ''}.</p>
                 )}

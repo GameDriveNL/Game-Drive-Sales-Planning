@@ -11,7 +11,7 @@ import { normalizeToLocalDate, calculateCooldownEnd } from '@/lib/dateUtils'
 // "7PM CEST off-by-one" symptom)
 const parseISO = normalizeToLocalDate
 import SalePredictionPanel from './SalePredictionPanel'
-import { flagsForStatus, statusForFlags } from '@/lib/sale-stage'
+import { flagsForStatus, statusForFlags, isDenied } from '@/lib/sale-stage'
 import styles from './AddSaleModal.module.css'
 
 interface EditSaleModalProps {
@@ -58,6 +58,8 @@ export default function EditSaleModal({
   const [isSubmitted, setIsSubmitted] = useState(sale.is_submitted || false)
   const [isConfirmed, setIsConfirmed] = useState(sale.is_confirmed || false)
   const [comment, setComment] = useState(sale.comment || '')
+  // Denied by the platform. Kept apart from status, so undoing a denial restores the old stage
+  const [denied, setDenied] = useState(isDenied(sale))
   
   const [saving, setSaving] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
@@ -159,7 +161,7 @@ export default function EditSaleModal({
 
   // Validate on change
   useEffect(() => {
-    if (!productId || !platformId || !startDate || !endDate) {
+    if (!productId || !platformId || !startDate || !endDate || denied) {
       setValidationError(null)
       return
     }
@@ -181,7 +183,7 @@ export default function EditSaleModal({
     )
     
     setValidationError(validation.valid ? null : validation.message || 'Conflicts with existing sale or cooldown')
-  }, [productId, platformId, startDate, endDate, saleType, existingSales, platforms, sale.id])
+  }, [productId, platformId, startDate, endDate, saleType, denied, existingSales, platforms, sale.id])
   
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -206,7 +208,10 @@ export default function EditSaleModal({
         is_campaign: isCampaign,
         is_submitted: isSubmitted,
         is_confirmed: isConfirmed,
-        comment: comment || undefined,
+        // An emptied comment has to be sent, or the old one would stay
+        comment: comment || (sale.comment ? '' : undefined),
+        // Only sent when changed, so other submission states are left alone
+        ...(denied !== isDenied(sale) ? { submission_status: denied ? 'rejected' : 'draft' } : {}),
         prev_sale_end_date: prevSaleEndDate || undefined
       })
       dirtyRef.current = false
@@ -444,8 +449,10 @@ export default function EditSaleModal({
             <div className={styles.field}>
               <label>Status</label>
               <select
-                value={status}
+                value={denied ? 'denied' : status}
                 onChange={e => {
+                  if (e.target.value === 'denied') { setDenied(true); return }
+                  setDenied(false)
                   const next = e.target.value as SaleStatus
                   const flags = flagsForStatus(next)
                   setStatus(next)
@@ -458,7 +465,11 @@ export default function EditSaleModal({
                 <option value="confirmed">Approved</option>
                 <option value="live">Live</option>
                 <option value="ended">Ended</option>
+                {!sale.id.startsWith('snapshot-') && <option value="denied">Denied</option>}
               </select>
+              {denied && (
+                <span className={styles.hint}>Shown crossed out. No cooldown, and left out of totals and analysis.</span>
+              )}
             </div>
 
             <div className={styles.field}>
@@ -540,11 +551,11 @@ export default function EditSaleModal({
           </div>
           
           <div className={styles.field + ' ' + styles.fullWidth}>
-            <label>Comment</label>
+            <label>{denied ? 'Reason it was denied' : 'Comment'}</label>
             <textarea 
               value={comment}
               onChange={e => setComment(e.target.value)}
-              placeholder="Any comments about this sale..."
+              placeholder={denied ? 'Why was this sale denied or skipped?' : 'Any comments about this sale...'}
               rows={2}
             />
           </div>

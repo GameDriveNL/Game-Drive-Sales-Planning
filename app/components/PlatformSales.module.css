@@ -302,3 +302,156 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #e2e4ea;
+  border-radius: 999px;
+  background: white;
+  color: #44445a;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chipActive {
+  border-color: #d22939;
+  background: #fef2f2;
+  color: #b8232f;
+  font-weight: 600;
+}
+
+.search {
+  min-width: 220px;
+  padding: 6px 10px;
+  border: 1px solid #d5d8e0;
+  border-radius: 6px;
+  font-size: 13px;
+  background: white;
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.cellInput {
+  width: 100%;
+  min-width: 90px;
+  padding: 6px 8px;
+  border: 1px solid #d5d8e0;
+  border-radius: 6px;
+  font-size: 13px;
+  background: white;
+  color: #1a1a2e;
+}
+
+.discountCell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.discountInput {
+  width: 88px;
+  min-width: 70px;
+}
+
+.denied td {
+  color: #94a3b8;
+}
+
+.denied td:nth-child(-n + 3) {
+  text-decoration: line-through;
+}
+
+.deniedReason {
+  display: block;
+  font-size: 11px;
+  color: #991b1b;
+}
+
+.paste {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid #e2e4ea;
+  border-radius: 10px;
+  background: #f8f8fa;
+}
+
+.pasteTop {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.pasteTop label:not(.check),
+.pasteText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #44445a;
+}
+
+.pasteTop input:not([type='checkbox']),
+.pasteTop select,
+.pasteText textarea {
+  padding: 8px 10px;
+  border: 1px solid #d5d8e0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  background: white;
+}
+
+.pasteText {
+  margin-bottom: 6px;
+}
+
+.pasteText textarea {
+  resize: vertical;
+}
+
+.pasteFoot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pasteFoot .warn {
+  margin: 0;
+}
+
+.rowWarn,
+.rowRaw {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.rowWarn {
+  color: #b45309;
+}
+
+.rowRaw {
+  color: #6b6b82;
+}
+
+.skipped td {
+  opacity: 0.6;
+}

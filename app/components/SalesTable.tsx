@@ -4,9 +4,8 @@ import { useState, useMemo, useCallback } from 'react'
 import { format, parseISO, differenceInDays, addDays } from 'date-fns'
 import { Sale, SaleWithDetails, Platform } from '@/lib/types'
 import { calculateCooldownEnd } from '@/lib/dateUtils'
-import { statusForFlags } from '@/lib/sale-stage'
+import { statusForFlags, isDenied } from '@/lib/sale-stage'
 import styles from './SalesTable.module.css'
-import * as XLSX from 'xlsx'
 
 interface SalesTableProps {
   sales: SaleWithDetails[]
@@ -16,11 +15,12 @@ interface SalesTableProps {
   onUpdate?: (saleId: string, updates: Partial<Sale>) => Promise<void>
   onDuplicate?: (sale: SaleWithDetails) => void
   onBulkEdit?: (selectedSales: SaleWithDetails[]) => void
+  onExport: (format: 'xlsx' | 'csv') => void
 }
 
 type EditingCell = { saleId: string; field: string } | null
 
-export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdate, onDuplicate, onBulkEdit }: SalesTableProps) {
+export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdate, onDuplicate, onBulkEdit, onExport }: SalesTableProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectMode, setSelectMode] = useState(false)
   const [editingCell, setEditingCell] = useState<EditingCell>(null)
@@ -114,6 +114,8 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
     return Array.from(gameMap.values())
   }, [sales])
   
+  const deniedCount = sales.filter(isDenied).length
+
   const calculateDays = (start: string, end: string): number => {
     // end_date is start_date + duration (card 3deb3317), not duration - 1
     return differenceInDays(parseISO(end), parseISO(start))
@@ -179,96 +181,6 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
     }
   }
   
-  const exportToExcel = () => {
-    // Prepare data for Excel - matching client's exact column structure
-    const excelData = sortedSales.map(sale => {
-      const platform = platforms.find(p => p.id === sale.platform_id)
-      return {
-        'Start date': format(parseISO(sale.start_date), 'dd/MM/yyyy'),
-        'End date': format(parseISO(sale.end_date), 'dd/MM/yyyy'),
-        'Days': calculateDays(sale.start_date, sale.end_date),
-        'Platform': platform?.name || '',
-        'Cooldown': platform?.cooldown_days || 0,
-        'Sale Name': sale.sale_name || 'Custom',
-        'Product': sale.product?.name || '',
-        'Game': sale.product?.game?.name || '',
-        'Client': sale.product?.game?.client?.name || '',
-        'Campaign?': sale.is_campaign ? 'Yes' : '',
-        'Goal': sale.goal_type || '',
-        'Discount %': sale.discount_percentage ? `${sale.discount_percentage}%` : '',
-        'Submitted?': sale.is_submitted ? 'Yes' : '',
-        'Confirmed?': sale.is_confirmed ? 'Yes' : '',
-        'Comment': sale.comment || sale.notes || '',
-        'Cooldown Until': calculateCooldownUntil(sale.end_date, sale.platform_id),
-        'Prev. Sale Stops Date': sale.prev_sale_end_date 
-          ? format(parseISO(sale.prev_sale_end_date), 'dd/MM/yyyy') 
-          : ''
-      }
-    })
-    
-    const wb = XLSX.utils.book_new()
-    const ws = XLSX.utils.json_to_sheet(excelData)
-    
-    ws['!cols'] = [
-      { wch: 12 }, { wch: 12 }, { wch: 6 }, { wch: 15 }, { wch: 10 },
-      { wch: 25 }, { wch: 25 }, { wch: 20 }, { wch: 15 }, { wch: 10 },
-      { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 30 },
-      { wch: 14 }, { wch: 18 },
-    ]
-    
-    XLSX.utils.book_append_sheet(wb, ws, 'Sales Schedule')
-    const filename = `sales_schedule_${format(new Date(), 'yyyy-MM-dd')}.xlsx`
-    XLSX.writeFile(wb, filename)
-  }
-  
-  const exportToCSV = () => {
-    const headers = [
-      'Start date', 'End date', 'Days', 'Platform', 'Cooldown', 'Sale Name',
-      'Product', 'Game', 'Client', 'Campaign?', 'Goal', 'Discount %',
-      'Submitted?', 'Confirmed?', 'Comment', 'Cooldown Until', 'Prev. Sale Stops Date'
-    ]
-    
-    const rows = sortedSales.map(sale => {
-      const platform = platforms.find(p => p.id === sale.platform_id)
-      return [
-        format(parseISO(sale.start_date), 'dd/MM/yyyy'),
-        format(parseISO(sale.end_date), 'dd/MM/yyyy'),
-        calculateDays(sale.start_date, sale.end_date),
-        platform?.name || '',
-        platform?.cooldown_days || 0,
-        sale.sale_name || 'Custom',
-        sale.product?.name || '',
-        sale.product?.game?.name || '',
-        sale.product?.game?.client?.name || '',
-        sale.is_campaign ? 'Yes' : '',
-        sale.goal_type || '',
-        sale.discount_percentage ? `${sale.discount_percentage}%` : '',
-        sale.is_submitted ? 'Yes' : '',
-        sale.is_confirmed ? 'Yes' : '',
-        sale.comment || sale.notes || '',
-        calculateCooldownUntil(sale.end_date, sale.platform_id),
-        sale.prev_sale_end_date 
-          ? format(parseISO(sale.prev_sale_end_date), 'dd/MM/yyyy') 
-          : ''
-      ]
-    })
-    
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
-    ].join('\n')
-    
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const link = document.createElement('a')
-    const url = URL.createObjectURL(blob)
-    link.setAttribute('href', url)
-    link.setAttribute('download', `sales_schedule_${format(new Date(), 'yyyy-MM-dd')}.csv`)
-    link.style.visibility = 'hidden'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-  }
-  
   const handleRowClick = (sale: SaleWithDetails, e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('button')) return
     if ((e.target as HTMLElement).closest('input[type="checkbox"]')) return
@@ -284,7 +196,9 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
     <div className={styles.container}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
-          <span className={styles.count}>{sales.length} sales scheduled</span>
+          <span className={styles.count}>
+            {sales.length - deniedCount} sales scheduled{deniedCount > 0 ? `, ${deniedCount} denied` : ''}
+          </span>
           {onBulkEdit && (
             <button 
               className={`${styles.selectModeBtn} ${selectMode ? styles.active : ''}`}
@@ -295,10 +209,10 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
           )}
         </div>
         <div className={styles.exportButtons}>
-          <button className={styles.exportBtn} onClick={exportToExcel} title="Export to Excel">
+          <button className={styles.exportBtn} onClick={() => onExport('xlsx')} title="Export to Excel">
             📊 Export Excel
           </button>
-          <button className={styles.exportBtnSecondary} onClick={exportToCSV} title="Export to CSV">
+          <button className={styles.exportBtnSecondary} onClick={() => onExport('csv')} title="Export to CSV">
             📄 CSV
           </button>
         </div>
@@ -391,14 +305,15 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
               sortedSales.map(sale => {
                 const platform = platforms.find(p => p.id === sale.platform_id)
                 const days = calculateDays(sale.start_date, sale.end_date)
-                const cooldownUntil = calculateCooldownUntil(sale.end_date, sale.platform_id)
+                const denied = isDenied(sale)
+                const cooldownUntil = denied ? '-' : calculateCooldownUntil(sale.end_date, sale.platform_id)
                 const isSelected = selectedIds.has(sale.id)
                 
                 return (
                   <tr 
                     key={sale.id} 
                     onClick={(e) => handleRowClick(sale, e)}
-                    className={`${styles.clickableRow} ${isSelected ? styles.selectedRow : ''}`}
+                    className={`${styles.clickableRow} ${isSelected ? styles.selectedRow : ''} ${denied ? styles.deniedRow : ''}`}
                     title={selectMode ? "Click to select" : "Click to edit"}
                   >
                     {selectMode && (
@@ -469,7 +384,16 @@ export default function SalesTable({ sales, platforms, onDelete, onEdit, onUpdat
                           autoFocus
                           onClick={(e) => e.stopPropagation()}
                         />
-                      ) : (sale.sale_name || 'Custom')}
+                      ) : (
+                        <>
+                          <span className={denied ? styles.struck : undefined}>{sale.sale_name || 'Custom'}</span>
+                          {denied && (
+                            <span className={styles.deniedReason}>
+                              Denied{sale.comment || sale.notes ? `: ${sale.comment || sale.notes}` : ''}
+                            </span>
+                          )}
+                        </>
+                      )}
                     </td>
                     <td>
                       <div className={styles.productCell}>

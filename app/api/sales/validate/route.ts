@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
       `)
       .eq('product_id', productId)
       .eq('platform_id', platformId)
-      .neq('status', 'rejected')
+      .or('submission_status.is.null,submission_status.neq.rejected')
       .or(`start_date.lte.${cooldownEndDate.toISOString().split('T')[0]},end_date.gte.${new Date(startDate).toISOString().split('T')[0]}`)
 
     // Exclude current sale if updating
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
       .eq('product_id', productId)
       .eq('platform_id', platformId)
       .not('discount_percentage', 'is', null)
-      .neq('status', 'rejected')
+      .or('submission_status.is.null,submission_status.neq.rejected')
       .order('discount_percentage', { ascending: false })
       .limit(1)
 

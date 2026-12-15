@@ -3,6 +3,7 @@
 import { useState, useCallback, useMemo } from 'react'
 import { format, parse, isValid } from 'date-fns'
 import { Platform, Product, Game, Client, Sale } from '@/lib/types'
+import { isDenied, stageFromText, stageLabel, type ImportedStage } from '@/lib/sale-stage'
 import styles from './ImportSalesModal.module.css'
 
 interface ImportSalesModalProps {
@@ -31,7 +32,7 @@ interface ParsedRow {
   discountPercentage?: number
   saleName?: string
   saleType?: 'custom' | 'seasonal' | 'festival' | 'special'
-  status?: 'planned' | 'submitted' | 'confirmed' | 'live' | 'ended'
+  stage: ImportedStage
   notes?: string
   // Validation
   errors: string[]
@@ -97,6 +98,7 @@ interface FormatPreset {
     endDate: string[]
     discount: string[]
     saleName: string[]
+    status: string[]
     notes: string[]
   }
 }
@@ -113,6 +115,7 @@ const FORMAT_PRESETS: Record<Exclude<ImportPreset, 'auto'>, FormatPreset> = {
       endDate: ['end date', 'enddate', 'promo end', 'promotion end', 'end'],
       discount: ['discount', 'discount %', 'percentage', 'sale price', 'percent off'],
       saleName: ['promo name', 'promotion', 'campaign', 'sale name', 'promotion name'],
+      status: ['status', 'stage'],
       notes: ['notes', 'comments', 'description']
     }
   },
@@ -127,6 +130,7 @@ const FORMAT_PRESETS: Record<Exclude<ImportPreset, 'auto'>, FormatPreset> = {
       endDate: ['end date', 'end', 'finish date'],
       discount: ['discount', 'discount %', 'percent'],
       saleName: ['sale', 'event', 'campaign', 'promo'],
+      status: ['status', 'stage'],
       notes: ['notes', 'description']
     }
   },
@@ -140,6 +144,7 @@ const FORMAT_PRESETS: Record<Exclude<ImportPreset, 'auto'>, FormatPreset> = {
       endDate: ['end', 'finish', 'to', 'until', 'end date'],
       discount: ['discount', 'percent', '%', 'off'],
       saleName: ['sale name', 'sale', 'campaign', 'event'],
+      status: ['status', 'stage'],
       notes: ['notes', 'comment', 'comments', 'description']
     }
   }
@@ -445,6 +450,7 @@ export default function ImportSalesModal({
     newMapping.endDate = findColumn(presetConfig.columnPatterns.endDate)
     newMapping.discount = findColumn(presetConfig.columnPatterns.discount)
     newMapping.saleName = findColumn(presetConfig.columnPatterns.saleName)
+    newMapping.status = findColumn(presetConfig.columnPatterns.status)
     newMapping.notes = findColumn(presetConfig.columnPatterns.notes)
 
     return newMapping
@@ -581,6 +587,7 @@ export default function ImportSalesModal({
       const discountValue = mapping.discount ? row[mapping.discount] : ''
       const saleNameValue = mapping.saleName ? row[mapping.saleName] : ''
       const notesValue = mapping.notes ? row[mapping.notes] : ''
+      const statusValue = mapping.status ? (row[mapping.status] || '').trim() : ''
 
       // Match product
       let productId: string | undefined
@@ -699,10 +706,19 @@ export default function ImportSalesModal({
         }
       }
       
-      // Check for duplicates in existing sales
+      // Stage from the Status column. Without one, past rows are history and future rows are drafts.
+      let stage = statusValue ? stageFromText(statusValue) : null
+      if (!stage) {
+        const past = !!endDate && endDate < format(new Date(), 'yyyy-MM-dd')
+        stage = { status: past && !statusValue ? 'ended' : 'planned', is_submitted: false, is_confirmed: false, submission_status: 'draft' }
+        if (statusValue) warnings.push(`Status "${statusValue}" not recognised, this row will be imported as Drafted`)
+      }
+
+      // Check for duplicates in existing sales. A denied sale and a resubmission on the same dates are two sales.
       let isDuplicate = false
       if (productId && platformId && startDate && endDate) {
         isDuplicate = existingSales.some(s =>
+          isDenied(s) === isDenied(stage!) &&
           s.product_id === productId &&
           s.platform_id === platformId &&
           s.start_date === startDate &&
@@ -727,7 +743,7 @@ export default function ImportSalesModal({
         discountPercentage,
         saleName: saleNameValue || undefined,
         saleType: 'custom' as const,
-        status: 'ended' as const, // Historical sales are typically ended
+        stage,
         notes: notesValue || undefined,
         errors,
         warnings,
@@ -770,8 +786,10 @@ export default function ImportSalesModal({
         discount_percentage: row.discountPercentage,
         sale_name: row.saleName,
         sale_type: row.saleType || 'custom' as const,
-        status: row.status || 'ended' as const,
-        notes: row.notes
+        ...row.stage,
+        notes: row.notes,
+        // For a denied sale the notes are the reason, shown with the crossed out sale
+        comment: isDenied(row.stage) ? row.notes : undefined
       }))
       
       await onImport(salesToCreate)
@@ -1106,7 +1124,8 @@ export default function ImportSalesModal({
                   <li><strong>End Date</strong> - Sale end date</li>
                   <li><em>Discount %</em> - Optional discount percentage</li>
                   <li><em>Sale Name</em> - Optional sale/campaign name</li>
-                  <li><em>Notes</em> - Optional comments</li>
+                  <li><em>Status</em> - Optional: Drafted, Submitted, Approved, Live, Ended or Denied</li>
+                  <li><em>Notes</em> - Optional comments. For a denied sale this is the reason</li>
                 </ul>
               </div>
             </div>
@@ -1215,6 +1234,19 @@ export default function ImportSalesModal({
                   <select
                     value={mapping.saleName}
                     onChange={e => handleMappingChange('saleName', e.target.value)}
+                  >
+                    <option value="">-- Not mapped --</option>
+                    {headers.map(h => (
+                      <option key={h} value={h}>{h}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={styles.mappingRow}>
+                  <label>Status</label>
+                  <select
+                    value={mapping.status}
+                    onChange={e => handleMappingChange('status', e.target.value)}
                   >
                     <option value="">-- Not mapped --</option>
                     {headers.map(h => (
@@ -1453,8 +1485,9 @@ export default function ImportSalesModal({
                               <td>{row.discountPercentage ? `${row.discountPercentage}%` : '-'}</td>
                               <td>{row.saleName || '-'}</td>
                               <td>
+                                {stageLabel(row.stage)}
                                 {row.warnings.length > 0 && (
-                                  <span className={styles.warningIcon} title={row.warnings.join('\n')}>⚠️</span>
+                                  <span className={styles.warningIcon} title={row.warnings.join('\n')}> ⚠️</span>
                                 )}
                               </td>
                             </tr>

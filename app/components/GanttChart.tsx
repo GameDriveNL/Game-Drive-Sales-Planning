@@ -5,6 +5,7 @@ import { DndContext, DragEndEvent, DragStartEvent, useSensor, useSensors, Pointe
 import { format, addDays, differenceInDays, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, isToday, startOfQuarter, endOfQuarter, eachQuarterOfInterval, addMonths, subMonths } from 'date-fns'
 import { Sale, Platform, Product, Game, Client, SaleWithDetails, PlatformEvent, LaunchConflict } from '@/lib/types'
 import { validateSale } from '@/lib/validation'
+import { isDenied } from '@/lib/sale-stage'
 import { normalizeToLocalDate, clampDayOffset, calculateCooldownEnd } from '@/lib/dateUtils'
 import SaleBlock from './SaleBlock'
 import styles from './GanttChart.module.css'
@@ -64,6 +65,8 @@ interface GanttChartProps {
   showCoverage?: boolean
   annotationsByDate?: Record<string, AnnotationDayData>
   showAnnotations?: boolean
+  /** Reports the dates currently on screen, so exports can default to them */
+  onVisibleRangeChange?: (start: Date, end: Date) => void
 }
 
 interface SelectionState {
@@ -165,7 +168,8 @@ export default function GanttChart(props: GanttChartProps) {
     coverageByDate,
     showCoverage = false,
     annotationsByDate,
-    showAnnotations = false
+    showAnnotations = false,
+    onVisibleRangeChange
   } = props
   
   const [timelineStart, setTimelineStart] = useState(() => {
@@ -370,6 +374,10 @@ export default function GanttChart(props: GanttChartProps) {
     return null
   }, [days, dayWidth, scrollProgress, containerWidth])
 
+  useEffect(() => {
+    if (visibleDateRange) onVisibleRangeChange?.(visibleDateRange.start, visibleDateRange.end)
+  }, [visibleDateRange, onVisibleRangeChange])
+
   const steamPlatformIds = useMemo(() => {
     return platforms
       .filter(p => p.name.toLowerCase().includes('steam'))
@@ -427,7 +435,7 @@ export default function GanttChart(props: GanttChartProps) {
         const cooldownDays = platform.cooldown_days || 28
 
         const productSales = sales
-          .filter(s => s.product_id === product.id && s.platform_id === platform.id)
+          .filter(s => s.product_id === product.id && s.platform_id === platform.id && !isDenied(s))
           .map(s => ({
             start: normalizeToLocalDate(s.start_date),
             end: normalizeToLocalDate(s.end_date),
@@ -924,7 +932,7 @@ export default function GanttChart(props: GanttChartProps) {
   }, [getSalesForProduct])
   
   const getCooldownForSale = useCallback((sale: SaleWithDetails) => {
-    if (!sale.platform) return null
+    if (!sale.platform || isDenied(sale)) return null
     
     if ((sale.sale_type === 'seasonal' || sale.sale_type === 'special') && sale.platform.special_sales_no_cooldown) {
       return null
@@ -956,7 +964,7 @@ export default function GanttChart(props: GanttChartProps) {
     const shifts: CascadeShift[] = []
     
     const otherSales = allSales
-      .filter(s => s.product_id === productId && s.platform_id === platformId && s.id !== movedSaleId)
+      .filter(s => s.product_id === productId && s.platform_id === platformId && s.id !== movedSaleId && !isDenied(s))
       .sort((a, b) => normalizeToLocalDate(a.start_date).getTime() - normalizeToLocalDate(b.start_date).getTime())
     
     if (otherSales.length === 0) return shifts
@@ -1562,7 +1570,7 @@ export default function GanttChart(props: GanttChartProps) {
     // neighbor sale's cooldown-end (same product + platform), snap exactly
     // to the day after cooldown. Hold Shift to disable snap.
     const platformForSnap = platforms.find(p => p.id === draggedSale.platform_id)
-    if (platformForSnap && !(event.activatorEvent instanceof MouseEvent && event.activatorEvent.shiftKey)) {
+    if (platformForSnap && !isDenied(draggedSale) && !(event.activatorEvent instanceof MouseEvent && event.activatorEvent.shiftKey)) {
       const cooldownDays = platformForSnap.cooldown_days || 0
       if (cooldownDays > 0) {
         const SNAP_THRESHOLD_DAYS = 3
@@ -1570,6 +1578,7 @@ export default function GanttChart(props: GanttChartProps) {
         // Look at every neighbor on same product/platform (excluding the dragged sale)
         const neighbors = sales.filter(s =>
           s.id !== draggedSale.id &&
+          !isDenied(s) &&
           s.product_id === draggedSale.product_id &&
           s.platform_id === draggedSale.platform_id
         )
@@ -1595,7 +1604,7 @@ export default function GanttChart(props: GanttChartProps) {
       return
     }
     
-    const cascadeShifts = calculateCascadeShifts(
+    const cascadeShifts = isDenied(draggedSale) ? [] : calculateCascadeShifts(
       draggedSale.id,
       newStart,
       newEnd,
@@ -1613,7 +1622,8 @@ export default function GanttChart(props: GanttChartProps) {
         platform_id: draggedSale.platform_id,
         start_date: newStartStr,
         end_date: newEndStr,
-        sale_type: draggedSale.sale_type
+        sale_type: draggedSale.sale_type,
+        submission_status: draggedSale.submission_status
       },
       salesForValidation,
       platform,
@@ -1695,7 +1705,8 @@ export default function GanttChart(props: GanttChartProps) {
         platform_id: sale.platform_id,
         start_date: newStartDate,
         end_date: newEndDate,
-        sale_type: sale.sale_type
+        sale_type: sale.sale_type,
+        submission_status: sale.submission_status
       },
       allSales,
       platform,
@@ -1745,7 +1756,7 @@ export default function GanttChart(props: GanttChartProps) {
   }, [])
   
   const getSaleCount = useCallback((productId: string) => {
-    return sales.filter(s => s.product_id === productId).length
+    return sales.filter(s => s.product_id === productId && !isDenied(s)).length
   }, [sales])
   
   const totalWidth = totalDays * dayWidth
@@ -2367,7 +2378,8 @@ export default function GanttChart(props: GanttChartProps) {
                                   </div>
                                 ))}
                                 
-                                {platformSales.map(sale => {
+                                {/* Denied first, so a resubmitted sale on the same dates draws on top */}
+                                {[...platformSales].sort((a, b) => Number(isDenied(b)) - Number(isDenied(a))).map(sale => {
                                   const left = getPositionForDate(sale.start_date)
                                   const width = getWidthForRange(sale.start_date, sale.end_date)
                                   const cooldown = getCooldownForSale(sale)
@@ -2430,7 +2442,7 @@ export default function GanttChart(props: GanttChartProps) {
                   width: getWidthForRange(draggedSale.start_date, draggedSale.end_date)
                 }}
               >
-                {draggedSale.sale_name || 'Sale'} -{draggedSale.discount_percentage}%
+                {draggedSale.sale_name || 'Sale'}{draggedSale.discount_percentage ? ` -${draggedSale.discount_percentage}%` : ''}
               </div>
             )}
           </DragOverlay>

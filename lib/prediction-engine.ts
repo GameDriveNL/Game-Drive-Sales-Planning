@@ -101,7 +101,7 @@ export async function computePrediction(
     .select('start_date, end_date, discount_percentage, sale_name, sale_type')
     .eq('product_id', product_id)
     .eq('platform_id', platform_id)
-    .neq('status', 'rejected')
+    .or('submission_status.is.null,submission_status.neq.rejected')
     .order('start_date', { ascending: false })
     .limit(20)
 

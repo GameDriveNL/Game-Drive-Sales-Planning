@@ -2,7 +2,7 @@
 
 // Cache invalidation: 2026-02-11T12:00:00Z - Replaced PageToggle with global Sidebar
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { parseISO, format, addDays } from 'date-fns'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
@@ -14,7 +14,7 @@ import EditSaleModal from '../components/EditSaleModal'
 import PlatformSettings from '../components/PlatformSettings'
 import SaleCalendarPreviewModal from '../components/SaleCalendarPreviewModal'
 import ClearSalesModal from '../components/ClearSalesModal'
-import TimelineExportModal from '../components/TimelineExportModal'
+import TimelineExportModal, { type ExportFormat, type ExportRange } from '../components/TimelineExportModal'
 import EditLaunchDateModal from '../components/EditLaunchDateModal'
 import GapAnalysis from '../components/GapAnalysis'
 import CoverageCorrelation from '../components/CoverageCorrelation'
@@ -29,7 +29,7 @@ import { GeneratedSale, CalendarVariation, generatedSaleToCreateFormat } from '@
 import { useUndo } from '@/lib/undo-context'
 import { useAuth } from '@/lib/auth-context'
 import { normalizeToLocalDate } from '@/lib/dateUtils'
-import { flagsForStatus } from '@/lib/sale-stage'
+import { flagsForStatus, isDenied } from '@/lib/sale-stage'
 import styles from './page.module.css'
 import { Sale, Platform, Product, Game, Client, SaleWithDetails, PlatformEvent, SaleSnapshot } from '@/lib/types'
 
@@ -43,6 +43,12 @@ interface ClearSalesState { productId: string; productName: string }
 interface EditLaunchDateState { productId: string; productName: string; currentLaunchDate: string; currentLaunchSaleDuration?: number }
 type SaleStatus = 'planned' | 'submitted' | 'confirmed' | 'live' | 'ended'
 interface ConflictInfo { productId: string; productName: string; eventName: string; overlapDays: number }
+
+// Fields that undoing a delete must bring back, or a denied sale would return as a normal one
+function restorableFields(sale: SaleWithDetails) {
+  const { comment, is_campaign, is_submitted, is_confirmed, goal_type, submission_status, deadline_date } = sale
+  return { comment, is_campaign, is_submitted, is_confirmed, goal_type, submission_status, deadline_date }
+}
 
 export default function GameDriveDashboard() {
   const supabase = createClientComponentClient()
@@ -60,7 +66,12 @@ export default function GameDriveDashboard() {
   const [error, setError] = useState<string | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showPlatformSettings, setShowPlatformSettings] = useState(false)
-  const [showExportModal, setShowExportModal] = useState(false)
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null)
+  // Dates on screen in the timeline: the export dialog starts from these
+  const visibleRangeRef = useRef<ExportRange | null>(null)
+  const handleVisibleRangeChange = useCallback((start: Date, end: Date) => {
+    visibleRangeRef.current = { from: format(start, 'yyyy-MM-dd'), to: format(end, 'yyyy-MM-dd') }
+  }, [])
   const [showImportModal, setShowImportModal] = useState(false)
   const [showVersionManager, setShowVersionManager] = useState(false)
   const [editingSale, setEditingSale] = useState<SaleWithDetails | null>(null)
@@ -177,7 +188,7 @@ export default function GameDriveDashboard() {
   async function handleSaleDelete(saleId: string) {
     if (!confirm('Are you sure you want to delete this sale?')) return
     const saleToDelete = sales.find(s => s.id === saleId); if (!saleToDelete) return
-    const saleData: Record<string, unknown> = { product_id: saleToDelete.product_id, platform_id: saleToDelete.platform_id, start_date: saleToDelete.start_date, end_date: saleToDelete.end_date, discount_percentage: saleToDelete.discount_percentage, sale_name: saleToDelete.sale_name, sale_type: saleToDelete.sale_type, status: saleToDelete.status, notes: saleToDelete.notes }
+    const saleData: Record<string, unknown> = { product_id: saleToDelete.product_id, platform_id: saleToDelete.platform_id, start_date: saleToDelete.start_date, end_date: saleToDelete.end_date, discount_percentage: saleToDelete.discount_percentage, sale_name: saleToDelete.sale_name, sale_type: saleToDelete.sale_type, status: saleToDelete.status, notes: saleToDelete.notes, ...restorableFields(saleToDelete) }
     const previousSales = sales; setSales(prev => prev.filter(sale => sale.id !== saleId))
     try { const { error } = await supabase.from('sales').delete().eq('id', saleId); if (error) throw error; pushAction({ type: 'DELETE_SALE', saleId, saleData }) }
     catch (err: unknown) { const errorMessage = err instanceof Error ? err.message : 'Failed to delete sale'; console.error('Error deleting sale:', err); setError(errorMessage); setSales(previousSales) }
@@ -231,7 +242,7 @@ export default function GameDriveDashboard() {
     try {
       const { data, error } = await supabase.from('sales').insert(salesToCreate).select(`*, product:products(*, game:games(*, client:clients(*))), platform:platforms(*)`)
       if (error) throw error
-      if (data && data.length > 0) { setSales(prev => [...prev, ...data].sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())); pushAction({ type: 'BATCH_CREATE_SALES', sales: data.map(s => ({ id: s.id, data: salesToCreate.find(sc => sc.product_id === s.product_id && sc.start_date === s.start_date && sc.platform_id === s.platform_id) as Record<string, unknown> })) }) }
+      if (data && data.length > 0) { setSales(prev => [...prev, ...data].sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())); pushAction({ type: 'BATCH_CREATE_SALES', sales: data.map(s => ({ id: s.id, data: salesToCreate.find(sc => sc.product_id === s.product_id && sc.start_date === s.start_date && sc.end_date === s.end_date && sc.platform_id === s.platform_id && isDenied(sc) === isDenied(s)) as Record<string, unknown> })) }) }
     } catch (err: unknown) { const errorMessage = (err as { message?: string } | null)?.message || 'Failed to import sales'; console.error('Error importing sales:', err); throw new Error(errorMessage) }
   }, [pushAction])
 
@@ -239,7 +250,7 @@ export default function GameDriveDashboard() {
     try {
       const { data, error } = await supabase.from('sales').insert(salesToCreate).select(`*, product:products(*, game:games(*, client:clients(*))), platform:platforms(*)`)
       if (error) throw error
-      if (data && data.length > 0) { setSales(prev => [...prev, ...data].sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())); pushAction({ type: 'BATCH_CREATE_SALES', sales: data.map(s => ({ id: s.id, data: salesToCreate.find(sc => sc.product_id === s.product_id && sc.start_date === s.start_date && sc.platform_id === s.platform_id) as Record<string, unknown> })) }) }
+      if (data && data.length > 0) { setSales(prev => [...prev, ...data].sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())); pushAction({ type: 'BATCH_CREATE_SALES', sales: data.map(s => ({ id: s.id, data: salesToCreate.find(sc => sc.product_id === s.product_id && sc.start_date === s.start_date && sc.end_date === s.end_date && sc.platform_id === s.platform_id && isDenied(sc) === isDenied(s)) as Record<string, unknown> })) }) }
     } catch (err: unknown) { const errorMessage = err instanceof Error ? err.message : 'Failed to duplicate sales'; console.error('Error duplicating sales:', err); throw new Error(errorMessage) }
   }, [pushAction])
 
@@ -405,7 +416,7 @@ export default function GameDriveDashboard() {
   const handleConfirmClearSales = useCallback(async (productId: string, platformId: string | null) => {
     const salesToDelete = sales.filter(s => s.product_id === productId && (platformId === null || s.platform_id === platformId))
     if (salesToDelete.length === 0) { setClearSalesState(null); return }
-    const saleDataList = salesToDelete.map(s => ({ id: s.id, data: { product_id: s.product_id, platform_id: s.platform_id, start_date: s.start_date, end_date: s.end_date, discount_percentage: s.discount_percentage, sale_name: s.sale_name, sale_type: s.sale_type, status: s.status, notes: s.notes } as Record<string, unknown> }))
+    const saleDataList = salesToDelete.map(s => ({ id: s.id, data: { product_id: s.product_id, platform_id: s.platform_id, start_date: s.start_date, end_date: s.end_date, discount_percentage: s.discount_percentage, sale_name: s.sale_name, sale_type: s.sale_type, status: s.status, notes: s.notes, ...restorableFields(s) } as Record<string, unknown> }))
     setSales(prev => prev.filter(s => !(s.product_id === productId && (platformId === null || s.platform_id === platformId))))
     try { for (const sale of salesToDelete) { const { error } = await supabase.from('sales').delete().eq('id', sale.id); if (error) throw error }; pushAction({ type: 'BATCH_DELETE_SALES', sales: saleDataList }); setClearSalesState(null) }
     catch (err: unknown) { const errorMessage = err instanceof Error ? err.message : 'Failed to delete sales'; console.error('Error clearing sales:', err); setError(errorMessage); await fetchSales() }
@@ -600,6 +611,10 @@ export default function GameDriveDashboard() {
     return result
   }, [sales, filterClientId, filterGameId, filterProductId, filterPlatformIds, activeVersionId, activeVersionSnapshot, products, platforms])
 
+  // Denied sales stay visible on the timeline and in the table, but count for nothing
+  const activeSales = useMemo(() => sales.filter(s => !isDenied(s)), [sales])
+  const countedSales = useMemo(() => filteredSales.filter(s => !isDenied(s)), [filteredSales])
+
   const { conflicts, conflictDetails } = useMemo(() => {
     const conflictList: ConflictInfo[] = []
     const steamPlatformIds = platforms.filter(p => p.name.toLowerCase().includes('steam')).map(p => p.id)
@@ -625,7 +640,7 @@ export default function GameDriveDashboard() {
   // Sales breakdown by platform for interactive stat card
   const salesByPlatformDetails = useMemo(() => {
     const counts = new Map<string, { count: number; color: string }>()
-    for (const sale of filteredSales) {
+    for (const sale of countedSales) {
       const name = sale.platform?.name || 'Unknown'
       const color = sale.platform?.color_hex || '#666'
       const existing = counts.get(name) || { count: 0, color }
@@ -634,13 +649,13 @@ export default function GameDriveDashboard() {
     return Array.from(counts.entries())
       .sort((a, b) => b[1].count - a[1].count)
       .map(([name, data]) => ({ label: `${name}: ${data.count}`, color: data.color }))
-  }, [filteredSales])
+  }, [countedSales])
 
   // Upcoming sales (next 30 days)
   const upcomingSalesDetails = useMemo(() => {
     const now = new Date()
     const thirtyDaysOut = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
-    return filteredSales
+    return countedSales
       .filter(s => { const start = new Date(s.start_date); return start > now && start <= thirtyDaysOut })
       .sort((a, b) => new Date(a.start_date).getTime() - new Date(b.start_date).getTime())
       .map(s => ({
@@ -648,7 +663,7 @@ export default function GameDriveDashboard() {
         sublabel: `${s.platform?.name} | ${format(normalizeToLocalDate(s.start_date), 'MMM d')} - ${format(normalizeToLocalDate(s.end_date), 'MMM d')}${s.discount_percentage ? ` (${s.discount_percentage}% off)` : ''}`,
         color: s.platform?.color_hex || '#666'
       }))
-  }, [filteredSales])
+  }, [countedSales])
 
   // Products breakdown by type for interactive stat card
   const productsByTypeDetails = useMemo(() => {
@@ -664,6 +679,14 @@ export default function GameDriveDashboard() {
   }, [filteredProducts])
 
   const now = new Date(); const timelineStart = new Date(now.getFullYear(), now.getMonth(), 1); const monthCount = 12
+
+  const platformFilterOn = filterPlatformIds.size > 0 && filterPlatformIds.size < platforms.length
+  const exportFilterSummary = [
+    clients.find(c => c.id === filterClientId)?.name || 'All clients',
+    games.find(g => g.id === filterGameId)?.name || 'All games',
+    products.find(p => p.id === filterProductId)?.name || 'All products',
+    platformFilterOn ? platforms.filter(p => filterPlatformIds.has(p.id)).map(p => p.name).join(', ') : 'All platforms'
+  ].join(' / ')
 
   useEffect(() => {
     // Clear game filter if it doesn't belong to selected client
@@ -688,13 +711,13 @@ export default function GameDriveDashboard() {
       {error && (<div className={styles.errorBanner}><span>Warning: {error}</span><button onClick={() => setError(null)}>×</button></div>)}
 
       <div className={styles.statsGrid}>
-        <StatCard icon="📊" iconColor="#10b981" title="TOTAL SALES" value={filteredSales.length} subtitle={upcomingSalesDetails.length > 0 ? `${upcomingSalesDetails.length} upcoming in 30 days` : 'Across all platforms'} tooltipTitle="Sales by Platform" tooltipItems={salesByPlatformDetails} tooltipEmptyMessage="No sales scheduled" />
+        <StatCard icon="📊" iconColor="#10b981" title="TOTAL SALES" value={countedSales.length} subtitle={upcomingSalesDetails.length > 0 ? `${upcomingSalesDetails.length} upcoming in 30 days` : 'Across all platforms'} tooltipTitle="Sales by Platform" tooltipItems={salesByPlatformDetails} tooltipEmptyMessage="No sales scheduled" />
         <StatCard icon="🎮" iconColor="#d22939" title="PRODUCTS" value={filteredProducts.length} subtitle="Games and DLCs" tooltipTitle="Products by Type" tooltipItems={productsByTypeDetails} tooltipEmptyMessage="No products configured" />
         <StatCard icon="📅" iconColor="#8b5cf6" title="PLATFORM EVENTS" value={upcomingEventsCount} subtitle="Upcoming sales events" tooltipTitle="Upcoming Platform Events" tooltipItems={upcomingEventDetails} tooltipEmptyMessage="No upcoming platform events" />
         <StatCard icon={conflicts > 0 ? '⚠️' : '✅'} iconColor={conflicts > 0 ? '#ef4444' : '#22c55e'} title="CONFLICTS" value={conflicts} subtitle={conflicts === 0 ? 'All platforms clear' : conflictDetails.length > 0 ? `${conflictDetails[0].productName} during ${conflictDetails[0].eventName}${conflicts > 1 ? ` +${conflicts - 1} more` : ''}` : 'Needs attention'} warning={conflicts > 0} tooltipTitle="Launch sale overlaps a platform event" tooltipItems={conflictDetails.map(c => ({ label: c.productName, sublabel: `Launch sale overlaps ${c.eventName} by ${c.overlapDays} day${c.overlapDays === 1 ? '' : 's'}`, warning: true, actionLabel: 'Acknowledge', onAction: () => handleAcknowledgeConflict(c.productId) }))} tooltipEmptyMessage="No conflicts detected" />
       </div>
 
-      <GapAnalysis sales={filteredSales} products={filteredProducts} platforms={platforms} timelineStart={timelineStart} monthCount={monthCount} />
+      <GapAnalysis sales={countedSales} products={filteredProducts} platforms={platforms} timelineStart={timelineStart} monthCount={monthCount} />
 
       <div className={styles.filters}>
         <div className={styles.filterGroup}><label>Client:</label><select value={filterClientId} onChange={(e) => { setFilterClientId(e.target.value); setFilterGameId(''); setFilterProductId('') }}><option value="">All Clients</option>{clients.filter(c => c.sales_planning_enabled !== false).map(client => (<option key={client.id} value={client.id}>{client.name}</option>))}</select></div>
@@ -767,28 +790,28 @@ export default function GameDriveDashboard() {
 
       <div className={styles.toolbar}>
         <div className={styles.viewToggle}><button className={`${styles.toggleBtn} ${viewMode === 'gantt' ? styles.active : ''}`} onClick={() => setViewMode('gantt')}>Timeline</button><button className={`${styles.toggleBtn} ${viewMode === 'table' ? styles.active : ''}`} onClick={() => setViewMode('table')}>Table</button><button className={`${styles.toggleBtn} ${viewMode === 'analysis' ? styles.active : ''}`} onClick={() => setViewMode('analysis')}>Analysis</button><button className={`${styles.toggleBtn} ${viewMode === 'platform' ? styles.active : ''}`} onClick={() => setViewMode('platform')}>Platform Sales</button></div>
-        <div className={styles.actions}><button className={styles.primaryBtn} onClick={() => setShowAddModal(true)}>+ Add Sale</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowImportModal(true)}>Import CSV</button>}<button className={styles.secondaryBtn} onClick={() => setShowVersionManager(true)}>📚 Versions</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => window.location.href = '/settings/clients'}>Manage Clients</button>}{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowPlatformSettings(true)}>Platform Settings</button>}<button className={styles.secondaryBtn} onClick={() => setShowExportModal(true)}>Export</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={fetchData}>Refresh</button>}</div>
+        <div className={styles.actions}><button className={styles.primaryBtn} onClick={() => setShowAddModal(true)}>+ Add Sale</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowImportModal(true)}>Import CSV</button>}<button className={styles.secondaryBtn} onClick={() => setShowVersionManager(true)}>📚 Versions</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => window.location.href = '/settings/clients'}>Manage Clients</button>}{!activeVersionId && <button className={styles.secondaryBtn} onClick={() => setShowPlatformSettings(true)}>Platform Settings</button>}<button className={styles.secondaryBtn} onClick={() => setExportFormat('pptx')}>Export</button>{!activeVersionId && <button className={styles.secondaryBtn} onClick={fetchData}>Refresh</button>}</div>
       </div>
 
       <div className={styles.mainContent}>
-        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : sales} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} />) : viewMode === 'analysis' ? (<SaleAnalysis sales={filteredSales} platforms={platforms} />) : (<PlatformSales platformEvents={platformEvents} platforms={platforms} sales={sales} products={products.filter(p => p.game?.sales_planning_enabled !== false && p.game?.client?.sales_planning_enabled !== false)} filterClientId={filterClientId} filterGameId={filterGameId} filterProductId={filterProductId} canEdit={canEdit} viewingVersion={!!activeVersionId} onAddSales={handleBulkImport} onEventsChanged={fetchPlatformEvents} />)}
+        {viewMode === 'gantt' ? (<GanttChart sales={filteredSales} products={filteredProducts} platforms={platforms} platformEvents={platformEvents} timelineStart={timelineStart} monthCount={monthCount} onSaleUpdate={handleSaleUpdateWrapper} onSaleDelete={handleSaleDeleteWrapper} onSaleEdit={handleSaleEdit} onSaleDuplicate={handleSaleDuplicate} onCreateSale={handleTimelineCreate} onGenerateCalendar={handleGenerateCalendar} onClearSales={handleClearSales} onLaunchDateChange={handleLaunchDateChange} onEditLaunchDate={handleEditLaunchDate} onLaunchSaleDurationChange={handleLaunchSaleDurationChange} allSales={activeVersionId ? [] : activeSales} onVisibleRangeChange={handleVisibleRangeChange} showEvents={showEvents} coverageByDate={coverageByDate} showCoverage={showCoverage} />) : viewMode === 'table' ? (<SalesTable sales={filteredSales} platforms={platforms} onDelete={handleSaleDeleteWrapper} onEdit={handleSaleEdit} onUpdate={handleSaleUpdateWrapper} onDuplicate={handleSaleDuplicate} onBulkEdit={handleBulkEdit} onExport={setExportFormat} />) : viewMode === 'analysis' ? (<SaleAnalysis sales={countedSales} platforms={platforms} />) : (<PlatformSales platformEvents={platformEvents} platforms={platforms} sales={sales} products={products.filter(p => p.game?.sales_planning_enabled !== false && p.game?.client?.sales_planning_enabled !== false)} filterClientId={filterClientId} filterGameId={filterGameId} filterProductId={filterProductId} canEdit={canEdit} viewingVersion={!!activeVersionId} onAddSales={handleBulkImport} onUpdateSale={handleSaleUpdate} onEventsChanged={fetchPlatformEvents} />)}
       </div>
 
       {showCoverage && Object.keys(coverageByDate).length > 0 && (
-        <CoverageCorrelation coverageByDate={coverageByDate} sales={filteredSales} timelineStart={timelineStart} monthCount={monthCount} clientId={filterClientId || undefined} gameId={filterGameId || undefined} />
+        <CoverageCorrelation coverageByDate={coverageByDate} sales={countedSales} timelineStart={timelineStart} monthCount={monthCount} clientId={filterClientId || undefined} gameId={filterGameId || undefined} />
       )}
 
-      {showAddModal && (<AddSaleModal products={products} platforms={platforms} existingSales={activeVersionId ? [] : sales} onSave={handleSaleCreateWrapper} onSaveAndContinue={handleSaleCreateAndContinue} onClose={handleCloseAddModal} initialDate={salePrefill ? parseISO(salePrefill.startDate) : undefined} initialEndDate={salePrefill ? parseISO(salePrefill.endDate) : undefined} initialProductId={salePrefill?.productId} initialPlatformId={salePrefill?.platformId} initialSaleName={salePrefill?.saleName} initialDiscountPercentage={salePrefill?.discountPercentage} initialSaleType={salePrefill?.saleType} />)}
-      {editingSale && (<EditSaleModal sale={editingSale} products={products} platforms={platforms} existingSales={activeVersionId ? [] : sales} onSave={handleSaleUpdateWrapper} onDelete={handleSaleDeleteWrapper} onDuplicate={handleSaleDuplicate} onClose={() => setEditingSale(null)} />)}
-      {duplicatingSale && (<DuplicateSaleModal sale={duplicatingSale} products={products} platforms={platforms} existingSales={sales} onDuplicate={handleDuplicateSales} onClose={() => setDuplicatingSale(null)} />)}
+      {showAddModal && (<AddSaleModal products={products} platforms={platforms} existingSales={activeVersionId ? [] : activeSales} onSave={handleSaleCreateWrapper} onSaveAndContinue={handleSaleCreateAndContinue} onClose={handleCloseAddModal} initialDate={salePrefill ? parseISO(salePrefill.startDate) : undefined} initialEndDate={salePrefill ? parseISO(salePrefill.endDate) : undefined} initialProductId={salePrefill?.productId} initialPlatformId={salePrefill?.platformId} initialSaleName={salePrefill?.saleName} initialDiscountPercentage={salePrefill?.discountPercentage} initialSaleType={salePrefill?.saleType} />)}
+      {editingSale && (<EditSaleModal sale={editingSale} products={products} platforms={platforms} existingSales={activeVersionId ? [] : activeSales} onSave={handleSaleUpdateWrapper} onDelete={handleSaleDeleteWrapper} onDuplicate={handleSaleDuplicate} onClose={() => setEditingSale(null)} />)}
+      {duplicatingSale && (<DuplicateSaleModal sale={duplicatingSale} products={products} platforms={platforms} existingSales={activeSales} onDuplicate={handleDuplicateSales} onClose={() => setDuplicatingSale(null)} />)}
       <BulkEditSalesModal isOpen={bulkEditSales.length > 0} onClose={() => setBulkEditSales([])} selectedSales={bulkEditSales} platforms={platforms} onBulkUpdate={handleBulkUpdate} onBulkDelete={handleBulkDelete} />
       <ImportSalesModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} products={products} platforms={platforms} existingSales={sales} onImport={handleBulkImport} clients={clients} games={games} onProductCreate={handleProductCreate} onGameCreate={handleGameCreate} onPlatformCreate={handlePlatformCreate} />
-      <VersionManager isOpen={showVersionManager} onClose={() => setShowVersionManager(false)} currentSales={filteredSales} platforms={platforms} onActivateVersion={handleActivateVersion} activeVersionId={activeVersionId} productId={filterProductId || null} productName={products.find(p => p.id === filterProductId)?.name || null} clientId={filterClientId || null} clientName={clients.find(c => c.id === filterClientId)?.name || null} hasUnsavedChanges={versionSnapshotModified} onSaveVersion={handleSaveVersionSnapshot} />
+      <VersionManager isOpen={showVersionManager} onClose={() => setShowVersionManager(false)} currentSales={countedSales} platforms={platforms} onActivateVersion={handleActivateVersion} activeVersionId={activeVersionId} productId={filterProductId || null} productName={products.find(p => p.id === filterProductId)?.name || null} clientId={filterClientId || null} clientName={clients.find(c => c.id === filterClientId)?.name || null} hasUnsavedChanges={versionSnapshotModified} onSaveVersion={handleSaveVersionSnapshot} />
       <PlatformSettings isOpen={showPlatformSettings} onClose={() => setShowPlatformSettings(false)} onEventsChange={() => { fetchPlatformEvents(); fetchData() }} />
-      {calendarGeneration && (<SaleCalendarPreviewModal isOpen={true} onClose={() => setCalendarGeneration(null)} productId={calendarGeneration.productId} productName={calendarGeneration.productName} launchDate={calendarGeneration.launchDate} platforms={platforms} platformEvents={platformEvents} existingSales={sales} onApply={handleApplyCalendar} isApplying={isApplyingCalendar} initialPlatformIds={calendarGeneration.platformIds} clientId={calendarGeneration.clientId} />)}
+      {calendarGeneration && (<SaleCalendarPreviewModal isOpen={true} onClose={() => setCalendarGeneration(null)} productId={calendarGeneration.productId} productName={calendarGeneration.productName} launchDate={calendarGeneration.launchDate} platforms={platforms} platformEvents={platformEvents} existingSales={activeSales} onApply={handleApplyCalendar} isApplying={isApplyingCalendar} initialPlatformIds={calendarGeneration.platformIds} clientId={calendarGeneration.clientId} />)}
       {clearSalesState && (<ClearSalesModal isOpen={true} onClose={() => setClearSalesState(null)} productId={clearSalesState.productId} productName={clearSalesState.productName} platforms={platforms} sales={sales} onConfirm={handleConfirmClearSales} />)}
       {editLaunchDateState && (<EditLaunchDateModal isOpen={true} onClose={() => setEditLaunchDateState(null)} productId={editLaunchDateState.productId} productName={editLaunchDateState.productName} currentLaunchDate={editLaunchDateState.currentLaunchDate} currentLaunchSaleDuration={editLaunchDateState.currentLaunchSaleDuration || 7} onSave={handleSaveLaunchDate} salesCount={sales.filter(s => s.product_id === editLaunchDateState.productId).length} platforms={platforms} platformEvents={platformEvents} />)}
-      <TimelineExportModal isOpen={showExportModal} onClose={() => setShowExportModal(false)} sales={filteredSales} products={filteredProducts} platforms={platforms} timelineStart={timelineStart} monthCount={monthCount} calendarVariations={lastGeneratedVariations} />
+      {exportFormat && (<TimelineExportModal onClose={() => setExportFormat(null)} initialFormat={exportFormat} sales={activeVersionId ? filteredSales : filteredSales.filter(s => filteredProducts.some(p => p.id === s.product_id))} products={filteredProducts} platforms={platforms} platformEvents={platformFilterOn ? platformEvents.filter(e => filterPlatformIds.has(e.platform_id)) : platformEvents} defaultIncludeEvents={showEvents} filterSummary={exportFilterSummary} timelineRange={visibleRangeRef.current || { from: format(timelineStart, 'yyyy-MM-dd'), to: format(addDays(new Date(now.getFullYear(), now.getMonth() + monthCount, 1), -1), 'yyyy-MM-dd') }} calendarVariations={lastGeneratedVariations} />)}
     </div>
       </div>
     </div>

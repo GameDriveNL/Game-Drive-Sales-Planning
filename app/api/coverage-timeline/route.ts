@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     // Fetch sales events for overlay
     let salesQuery = supabase
       .from('sales')
-      .select('id, start_date, end_date, sale_name, sale_type, status, discount_percentage, product:products(id, name, game:games(id, name, client_id)), platform:platforms(id, name)')
+      .select('id, start_date, end_date, sale_name, sale_type, status, submission_status, discount_percentage, product:products(id, name, game:games(id, name, client_id)), platform:platforms(id, name)')
       .order('start_date', { ascending: true })
 
     if (dateFrom) salesQuery = salesQuery.gte('end_date', dateFrom)
@@ -60,7 +60,8 @@ export async function GET(request: NextRequest) {
     if (covResult.error) throw covResult.error
 
     // Filter sales by client if needed (via product.game.client_id)
-    let salesData = salesResult.data || []
+    // Denied sales never ran, so they are no part of the overlay
+    let salesData = (salesResult.data || []).filter((s: { submission_status?: string | null }) => s.submission_status !== 'rejected')
     if (clientId) {
       salesData = salesData.filter((s: Record<string, unknown>) => {
         const product = s.product as { game?: { client_id?: string } } | null

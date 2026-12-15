@@ -59,6 +59,14 @@ const SECTIONS: Section[] = [
     title: 'Sales Timeline (Gantt)',
     blocks: [
       { kind: 'p', text: 'The main planning tool. Each row is a product on a platform. Coloured blocks are scheduled sales. Striped blocks are cooldown periods (platform rules force gaps between sales).' },
+      { kind: 'list', items: [
+        'Each sale shows its discount on the block. Live sales are marked Live.',
+        'If a platform turns a sale down, open the sale, set Status to Denied and write the reason. It stays on the timeline crossed out, frees up its dates, and is left out of totals and analysis.',
+        'When importing a CSV, a Status column is read too (for example Approved, Submitted or Denied).',
+        'Export follows your filters and starts from the dates on screen. You can change the dates and include platform sale events.',
+        'In Platform Sales you can filter by platform and type each product\'s discount and submission deadline straight into the table.',
+        'Paste a schedule, in Platform Sales, adds a platform\'s sales from an email or spreadsheet in one go. You check the preview first, then create them.',
+      ]},
       { kind: 'h3', text: 'Adding a client, game, or product' },
       { kind: 'steps', items: [
         'Click Manage Clients in the toolbar.',

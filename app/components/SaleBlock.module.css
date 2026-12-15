@@ -78,6 +78,25 @@
   display: none;
 }
 
+.denied .saleName,
+.denied .discountBadge {
+  text-decoration: line-through;
+}
+
+.discountBadge {
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #111827;
+  font-size: 0.625rem;
+  font-weight: 700;
+}
+
+.narrow .discountBadge {
+  padding: 1px 2px;
+}
+
 .maxDaysWarningIcon {
   margin-right: 3px;
 }

@@ -108,6 +108,10 @@ export interface Sale {
   is_confirmed?: boolean
   comment?: string
   prev_sale_end_date?: string
+  /** 'rejected' means the platform denied the sale: see isDenied in lib/sale-stage.ts */
+  submission_status?: string | null
+  /** Date the sale has to be submitted to the platform by */
+  deadline_date?: string | null
   // Version tracking - NULL means "working draft" (current edits)
   version_id?: string | null
   created_at: string
