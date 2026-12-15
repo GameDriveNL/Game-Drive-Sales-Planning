@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google'
 import './globals.css'
 import { Providers } from './providers'
 import ChatBot from './components/ChatBot'
+import DatabaseUsageBanner from './components/DatabaseUsageBanner'
 
 // Force all pages to render dynamically — every page needs Supabase auth
 export const dynamic = 'force-dynamic'
@@ -37,6 +38,7 @@ export default function RootLayout({
       </head>
       <body className={inter.className}>
         <Providers>
+          <DatabaseUsageBanner />
           {children}
           <ChatBot />
         </Providers>

@@ -56,6 +56,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'steam-connections': p('api_settings', 'api_settings', 'unrestricted'),
   'sync-health': p('api_settings', 'api_settings', 'unrestricted'),
   'usage': p('api_settings', 'api_settings', 'unrestricted'),
+  'database-usage': p('any', 'superadmin', 'shared'), // size only, shown to everyone as a warning banner
   'steam-sync': p('api_settings', 'api_settings', 'client'),
   'playstation-sync': p('api_settings', 'api_settings', 'client'),
   'product-matching': p('api_settings', 'api_settings', 'client'),
