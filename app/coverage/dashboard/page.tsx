@@ -253,7 +253,12 @@ export default function DashboardPage() {
     approved.reduce((sum, item) => sum + itemReach(item), 0),
     [approved]
   )
-  const estimatedViews = Math.round(totalAudienceReach * 0.03) // ~3% industry standard multiplier
+  // Real views where we have them (YouTube), otherwise ~3% of monthly visitors (industry standard)
+  const estimatedViews = Math.round(approved.reduce((sum, item) => {
+    const meta = (item as { source_metadata?: { views?: unknown } | null }).source_metadata
+    const views = (item as { source_type?: string | null }).source_type === 'youtube' ? Number(meta?.views) || 0 : 0
+    return sum + (views || itemReach(item) * 0.03)
+  }, 0))
   const uniqueOutlets = useMemo(() => {
     const set = new Set<string>()
     approved.forEach(i => { if (i.outlet?.id) set.add(i.outlet.id) })
