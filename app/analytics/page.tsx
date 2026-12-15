@@ -1318,7 +1318,7 @@ export default function AnalyticsPage() {
           </div>
         </div>
         <div className={styles.statValue}>{returnsUnknown ? 'n/a' : config.format(value as number)}</div>
-        <div className={styles.statSubtext}>{returnsUnknown ? 'Returns not tracked yet' : config.label}</div>
+        <div className={styles.statSubtext}>{returnsUnknown ? 'Returns not loaded for this period yet' : config.label}</div>
       </div>
     )
   }
