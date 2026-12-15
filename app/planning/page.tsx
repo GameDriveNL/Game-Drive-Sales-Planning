@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, Fragment } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { Sidebar } from '../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
+import type { PlanningLink, PlanningLinkKind } from '@/lib/planning-links'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -12,6 +13,7 @@ type Category = 'pr' | 'sales' | 'events' | 'content' | 'social' | 'general'
 interface PlanningItem {
   id: string
   client_id: string
+  game_id: string | null
   title: string
   category: Category
   start_date: string
@@ -19,6 +21,8 @@ interface PlanningItem {
   color: string | null
   notes: string | null
   created_at: string
+  /** Sales, events and chart annotations in the campaign's dates. null when they could not be loaded. */
+  linked: PlanningLink[] | null
 }
 
 interface Client {
@@ -37,7 +41,19 @@ const CATEGORIES: { key: Category; label: string; color: string; bg: string }[] 
   { key: 'general', label: 'General',     color: '#475569', bg: '#f1f5f9' },
 ]
 
-const CAT_MAP = Object.fromEntries(CATEGORIES.map(c => [c.key, c]))
+const LINK_KINDS: Record<PlanningLinkKind, { label: string; color: string }> = {
+  sale:  { label: 'Sale',       color: '#b8232f' },
+  event: { label: 'Event',      color: '#d97706' },
+  note:  { label: 'Annotation', color: '#475569' },
+}
+
+function shortDate(dateStr: string) {
+  return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+function linkDates(link: PlanningLink) {
+  return link.start_date === link.end_date ? shortDate(link.start_date) : `${shortDate(link.start_date)} to ${shortDate(link.end_date)}`
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -65,6 +81,7 @@ function pct(day: number, year: number): number {
 
 const EMPTY_FORM = {
   title: '',
+  game_id: '',
   category: 'pr' as Category,
   start_date: '',
   end_date: '',
@@ -84,6 +101,11 @@ export default function PlanningPage() {
   const [items, setItems] = useState<PlanningItem[]>([])
   const [loading, setLoading] = useState(false)
   const [filterCat, setFilterCat] = useState<Category | 'all'>('all')
+  const [games, setGames] = useState<{ id: string; name: string }[]>([])
+  // Campaigns whose sales and events are unfolded, and those showing their removed entries
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [showRemoved, setShowRemoved] = useState<Set<string>>(new Set())
+  const [linkError, setLinkError] = useState<string | null>(null)
 
   // Modal state
   const [showModal, setShowModal] = useState(false)
@@ -125,6 +147,45 @@ export default function PlanningPage() {
 
   useEffect(() => { fetchItems() }, [fetchItems])
 
+  useEffect(() => {
+    setGames([])
+    if (!selectedClient) return
+    let stale = false
+    supabase.from('games').select('id, name').eq('client_id', selectedClient).order('name').then(({ data }) => {
+      if (!stale && data) setGames(data)
+    })
+    return () => { stale = true }
+  }, [selectedClient]) // eslint-disable-line
+
+  const flip = (set: Set<string>, id: string) => {
+    const next = new Set(set)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  }
+
+  // Remove an automatic entry from a campaign, or put it back. The sale or event itself is untouched.
+  const setLinkRemoved = async (itemId: string, key: string, removed: boolean) => {
+    const apply = (value: boolean) => setItems(prev => prev.map(i => i.id !== itemId || !i.linked
+      ? i
+      : { ...i, linked: i.linked.map(l => l.key === key ? { ...l, removed: value } : l) }))
+    apply(removed)
+    setLinkError(null)
+    try {
+      const res = await fetch('/api/planning', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: itemId, [removed ? 'remove_link' : 'restore_link']: key }),
+      })
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}))
+        throw new Error(j.error || 'Save failed')
+      }
+    } catch (err) {
+      apply(!removed)
+      setLinkError(`${removed ? 'Could not remove that from the campaign' : 'Could not add that back to the campaign'}. ${err instanceof Error ? err.message : ''}`)
+    }
+  }
+
   // Grouped items by category
   const grouped = CATEGORIES.map(cat => ({
     ...cat,
@@ -146,6 +207,7 @@ export default function PlanningPage() {
     setEditingId(item.id)
     setForm({
       title: item.title,
+      game_id: item.game_id || '',
       category: item.category,
       start_date: item.start_date,
       end_date: item.end_date,
@@ -167,6 +229,7 @@ export default function PlanningPage() {
       const payload = {
         ...(editingId ? { id: editingId } : { client_id: selectedClient }),
         title: form.title,
+        game_id: form.game_id || null,
         category: form.category,
         start_date: form.start_date,
         end_date: form.end_date || form.start_date,
@@ -182,8 +245,15 @@ export default function PlanningPage() {
         const j = await res.json()
         setSaveError(j.error || 'Save failed')
       } else {
+        const saved = await res.json()
         setShowModal(false)
-        fetchItems()
+        // Unfold it, so the sales and events that came with it are in view
+        if (saved?.id) setExpanded(prev => new Set(prev).add(saved.id))
+        const firstYear = Number(payload.start_date.slice(0, 4))
+        const lastYear = Number(payload.end_date.slice(0, 4))
+        // Changing the year refetches by itself
+        if (year < firstYear || year > lastYear) setYear(firstYear)
+        else fetchItems()
       }
     } catch {
       setSaveError('Network error')
@@ -311,6 +381,13 @@ export default function PlanningPage() {
             </div>
           </div>
 
+          {linkError && (
+            <div role="alert" style={{ padding: '10px 14px', backgroundColor: '#fee2e2', color: '#dc2626', borderRadius: '6px', marginBottom: '14px', fontSize: '13px', display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
+              <span>{linkError}</span>
+              <button type="button" onClick={() => setLinkError(null)} aria-label="Dismiss" style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '16px', lineHeight: 1 }}>×</button>
+            </div>
+          )}
+
           {/* Gantt chart */}
           <div style={{ backgroundColor: 'white', borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
 
@@ -426,17 +503,31 @@ export default function PlanningPage() {
                       const leftP = pct(startDay, year)
                       const widthP = Math.max(pct(endDay - startDay + 1, year), 0.5)
                       const itemColor = item.color || cat.color
+                      const links = item.linked?.filter(l => !l.removed) ?? []
+                      const removedLinks = item.linked?.filter(l => l.removed) ?? []
+                      const isOpen = expanded.has(item.id)
 
                       return (
-                        <div key={item.id} style={{ display: 'flex', borderTop: '1px solid #f1f5f9', minHeight: '40px' }}>
+                        <Fragment key={item.id}>
+                        <div style={{ display: 'flex', borderTop: '1px solid #f1f5f9', minHeight: '40px' }}>
                           {/* Label */}
                           <div style={{
                             width: '180px', flexShrink: 0, padding: '8px 14px', borderRight: '1px solid #e2e8f0',
-                            display: 'flex', alignItems: 'center', gap: '6px'
+                            display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: '2px',
+                            minWidth: 0, boxSizing: 'border-box'
                           }}>
-                            <span style={{ fontSize: '13px', color: '#1e293b', fontWeight: 500, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>
+                            <span style={{ fontSize: '13px', color: '#1e293b', fontWeight: 500, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={item.title}>
                               {item.title}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => setExpanded(prev => flip(prev, item.id))}
+                              aria-expanded={isOpen}
+                              title="Sales, events and chart annotations in these dates"
+                              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '11px', color: '#64748b', textAlign: 'left' }}
+                            >
+                              {isOpen ? '▾' : '▸'} {item.linked === null ? 'Sales & events' : `${links.length} ${links.length === 1 ? 'sale or event' : 'sales & events'}`}
+                            </button>
                           </div>
                           {/* Timeline row */}
                           <div style={{ flex: 1, position: 'relative' }}>
@@ -454,7 +545,7 @@ export default function PlanningPage() {
                             {/* Item bar */}
                             <div
                               onClick={() => canEdit && openEdit(item)}
-                              title={`${item.title}\n${item.start_date} → ${item.end_date}${item.notes ? '\n' + item.notes : ''}`}
+                              title={`${item.title}\n${item.start_date} to ${item.end_date}${item.notes ? '\n' + item.notes : ''}`}
                               style={{
                                 position: 'absolute',
                                 left: `calc(${leftP}% + 2px)`,
@@ -478,6 +569,93 @@ export default function PlanningPage() {
                             </div>
                           </div>
                         </div>
+
+                        {/* Sales, events and annotations in this campaign */}
+                        {isOpen && (
+                          <>
+                            {item.linked === null ? (
+                              <div style={{ padding: '6px 14px 10px 28px', fontSize: '12px', color: '#dc2626', backgroundColor: '#fcfcfd' }}>
+                                Could not load the sales and events for this campaign. Reload the page to try again.
+                              </div>
+                            ) : links.length === 0 && (
+                              <div style={{ padding: '6px 14px 10px 28px', fontSize: '12px', color: '#94a3b8', backgroundColor: '#fcfcfd' }}>
+                                {removedLinks.length > 0
+                                  ? 'Everything found for these dates has been removed from this campaign.'
+                                  : 'No sales, events or chart annotations in these dates yet. They will appear here on their own once added.'}
+                              </div>
+                            )}
+                            {links.map(link => {
+                              const kind = LINK_KINDS[link.kind]
+                              const inYear = link.start_date <= `${year}-12-31` && link.end_date >= `${year}-01-01`
+                              const from = dayOfYear(link.start_date, year)
+                              const days = dayOfYear(link.end_date, year) - from + 1
+                              const info = [kind.label, link.detail, linkDates(link)].filter(Boolean).join(', ')
+                              return (
+                                <div key={link.key} style={{ display: 'flex', height: '34px', backgroundColor: '#fcfcfd' }}>
+                                  <div style={{ width: '180px', flexShrink: 0, padding: '0 6px 0 22px', borderRight: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '6px', boxSizing: 'border-box', minWidth: 0 }} title={`${link.label}\n${info}`}>
+                                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: kind.color, flexShrink: 0 }} />
+                                    <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, lineHeight: 1.2 }}>
+                                      <span style={{ fontSize: '12px', color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{link.label}</span>
+                                      <span style={{ fontSize: '10px', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{link.detail || kind.label}</span>
+                                    </span>
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLinkRemoved(item.id, link.key, true)}
+                                        title="Remove from this campaign"
+                                        aria-label={`Remove ${link.label} from this campaign`}
+                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: '16px', lineHeight: 1, padding: '4px', flexShrink: 0 }}
+                                      >
+                                        ×
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div style={{ flex: 1, position: 'relative' }}>
+                                    {inYear && (
+                                      <div
+                                        title={`${link.label}\n${info}`}
+                                        style={{
+                                          position: 'absolute',
+                                          left: `calc(${pct(from, year)}% + 2px)`,
+                                          width: `calc(${Math.max(pct(days, year), 0.5)}% - 4px)`,
+                                          minWidth: '4px',
+                                          top: '11px', height: '12px',
+                                          backgroundColor: kind.color, opacity: 0.55, borderRadius: '3px',
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                            {removedLinks.length > 0 && (
+                              <div style={{ padding: '6px 14px 10px 28px', backgroundColor: '#fcfcfd', fontSize: '12px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowRemoved(prev => flip(prev, item.id))}
+                                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '12px', color: '#64748b', textDecoration: 'underline' }}
+                                >
+                                  {showRemoved.has(item.id) ? 'Hide removed' : `Show ${removedLinks.length} removed`}
+                                </button>
+                                {showRemoved.has(item.id) && removedLinks.map(link => (
+                                  <div key={link.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', color: '#94a3b8' }}>
+                                    <span><span style={{ textDecoration: 'line-through' }}>{link.label}</span> ({[LINK_KINDS[link.kind].label, link.detail, linkDates(link)].filter(Boolean).join(', ')})</span>
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLinkRemoved(item.id, link.key, false)}
+                                        style={{ padding: '2px 8px', backgroundColor: 'white', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '11px', cursor: 'pointer' }}
+                                      >
+                                        Add back
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        )}
+                        </Fragment>
                       )
                     })}
                   </div>
@@ -563,6 +741,22 @@ export default function PlanningPage() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Game */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#374151', marginBottom: '4px' }}>Game</label>
+                <select
+                  value={form.game_id}
+                  onChange={e => setForm(f => ({ ...f, game_id: e.target.value }))}
+                  style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '14px', backgroundColor: 'white', color: '#1e293b', boxSizing: 'border-box' }}
+                >
+                  <option value="">All games for this client</option>
+                  {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+                <p style={{ fontSize: '11px', color: '#94a3b8', margin: '4px 0 0 0' }}>
+                  Sales, platform sale events and chart annotations in these dates are added to the campaign automatically. You can remove any of them.
+                </p>
               </div>
 
               {/* Dates */}

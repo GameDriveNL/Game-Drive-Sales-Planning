@@ -44,8 +44,8 @@ const SECTIONS: Section[] = [
         'Analytics: revenue, units, regions, and the Wishlists & Demo page',
         'PR Coverage: press articles, sources, and PR reports',
         'Reports: client reports in PDF or PowerPoint',
-        'Planning: campaign planning timeline',
-        'Forecast: launch revenue forecast from a game\'s Steam wishlists, with its actual first 90 days of sales drawn on top where our sales data goes back to launch',
+        'Planning: campaign planning timeline. A campaign shows the sales, platform sale events and annotations that fall in its dates (choose a game to narrow them down). Click × to take one out of the campaign; the sale or event itself is not deleted',
+        'Forecast: launch revenue forecast from a game\'s Steam wishlists, with its actual first 90 days of sales drawn on top where our sales data goes back to launch. You can switch the price and results between USD and EUR',
         'Social Baseline: YouTube CSV analytics',
         'Steam Tags, Banner Preview, Social Tools: store page and social helpers',
         'Feedback: report bugs and ideas',
@@ -183,6 +183,19 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'annotations',
+    title: 'Annotations',
+    blocks: [
+      { kind: 'p', text: 'Annotations mark what happened on a date (a launch, a trailer, a sale, a spike) so it shows on the Dashboard chart, the Analytics charts and in Reports. Add them from the yellow Annotations box.' },
+      { kind: 'list', items: [
+        'Game and Platform say what the annotation is about. Leave them on All if it applies to everything.',
+        'Influencer or outlet is optional. If you fill it in, the PR button shows that creator or outlet\'s coverage around the date.',
+        'The PR button on any annotation shows the approved PR coverage from a week before to two weeks after it.',
+        'Find sales spikes lists days in the last 90 with at least 2.5 times the usual revenue and no annotation yet, with any PR coverage from the days before. Click Add as annotation to keep one.',
+      ]},
+    ],
+  },
+  {
     id: 'reports',
     title: 'Reports',
     blocks: [
@@ -192,8 +205,9 @@ const SECTIONS: Section[] = [
         'Pick the client (and optionally one game).',
         'Pick a date range such as Last 30 Days, Last Month, Last Quarter, or Custom, then click Generate Report.',
         'Add notes in each section and click Save. Notes are not tied to the period, so check old notes before exporting.',
-        'Click Export Report, untick any sections you do not want, then choose PDF (Print) or PowerPoint.',
+        'Click Export Report, untick any sections you do not want, then choose PDF (Print) or PowerPoint. Numbers and sections that are zero are left out unless you untick that option.',
       ]},
+      { kind: 'p', text: 'Once a report is open, Compare with puts it next to the period before, the same dates last year, or any other dates, with the change in numbers and in percent. A report for All Games also has a Per game table. Annotations from the period are marked on the revenue and wishlist graphs and listed underneath.' },
       { kind: 'p', text: 'When you pick a game, sales include all of its Steam products: the base game, DLC, editions and soundtrack. Games are matched to their sales by Steam App ID.' },
       { kind: 'p', text: 'In the PR Coverage tab the totals count every approved piece. The list of items underneath shows the 50 newest; for the full list use PR Coverage, then PR Report.' },
       { kind: 'h3', text: 'Sharing' },

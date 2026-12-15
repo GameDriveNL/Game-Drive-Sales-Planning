@@ -32,7 +32,11 @@ interface GameOption { id: string; name: string; client_id: string }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function formatMoney(v: number, cur = '€'): string {
+const CURRENCIES = { USD: '$', EUR: '€' } as const
+type Currency = keyof typeof CURRENCIES
+const CURRENCY_KEY = 'gd-forecast-currency'
+
+function formatMoney(v: number, cur: string): string {
   if (v >= 1_000_000) return `${cur}${(v / 1_000_000).toFixed(2)}M`
   if (v >= 1_000) return `${cur}${(v / 1_000).toFixed(1)}K`
   return `${cur}${v.toFixed(0)}`
@@ -225,6 +229,15 @@ export default function ForecastPage() {
   // Forecast inputs
   const [wishlistOverride, setWishlistOverride] = useState<string>('')
   const [price, setPrice] = useState('14.99')
+  const [currency, setCurrency] = useState<Currency>('USD')
+  useEffect(() => {
+    if (localStorage.getItem(CURRENCY_KEY) === 'EUR') setCurrency('EUR')
+  }, [])
+  const chooseCurrency = (next: Currency) => {
+    setCurrency(next)
+    localStorage.setItem(CURRENCY_KEY, next)
+  }
+  const symbol = CURRENCIES[currency]
   const [conversionRate, setConversionRate] = useState(12)  // %
   const [steamCut, setSteamCut] = useState(30)  // %
   const [includeSale, setIncludeSale] = useState(false)
@@ -358,7 +371,17 @@ export default function ForecastPage() {
                 value={wishlistOverride} onChange={e => setWishlistOverride(e.target.value)}
                 style={{ width: '100%', padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12px', marginBottom: '12px', boxSizing: 'border-box' }} />
 
-              <label style={{ fontSize: '11px', fontWeight: 600, color: '#475569', display: 'block', marginBottom: '4px' }}>Launch price (€)</label>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: '#475569', display: 'block', marginBottom: '4px' }}>Currency</label>
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '12px' }}>
+                {(Object.keys(CURRENCIES) as Currency[]).map(c => (
+                  <button key={c} onClick={() => chooseCurrency(c)} aria-pressed={currency === c}
+                    style={{ flex: 1, padding: '6px 0', border: `1px solid ${currency === c ? '#2563eb' : '#e2e8f0'}`, borderRadius: '6px', fontSize: '12px', fontWeight: currency === c ? 700 : 400, color: currency === c ? '#2563eb' : '#64748b', backgroundColor: currency === c ? '#eff6ff' : 'white', cursor: 'pointer' }}>
+                    {c} ({CURRENCIES[c]})
+                  </button>
+                ))}
+              </div>
+
+              <label style={{ fontSize: '11px', fontWeight: 600, color: '#475569', display: 'block', marginBottom: '4px' }}>Launch price ({symbol})</label>
               <input type="number" step="0.01" value={price} onChange={e => setPrice(e.target.value)}
                 style={{ width: '100%', padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12px', marginBottom: '12px', boxSizing: 'border-box' }} />
 
@@ -412,9 +435,9 @@ export default function ForecastPage() {
             {/* Stat cards */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
               {[
-                { label: 'Day-1 sales', value: formatNum(day1Base), sub: `${formatMoney(day1Rev)} net rev`, color: '#2563eb' },
-                { label: 'Week-1 sales', value: formatNum(week1Units), sub: `${formatMoney(week1Rev)} net rev`, color: '#059669' },
-                { label: 'Month-1 sales', value: formatNum(month1Units), sub: `${formatMoney(month1Rev)} net rev`, color: '#b8232f' },
+                { label: 'Day-1 sales', value: formatNum(day1Base), sub: `${formatMoney(day1Rev, symbol)} net rev`, color: '#2563eb' },
+                { label: 'Week-1 sales', value: formatNum(week1Units), sub: `${formatMoney(week1Rev, symbol)} net rev`, color: '#059669' },
+                { label: 'Month-1 sales', value: formatNum(month1Units), sub: `${formatMoney(month1Rev, symbol)} net rev`, color: '#b8232f' },
               ].map(s => (
                 <div key={s.label} style={{ backgroundColor: 'white', borderRadius: '12px', padding: '16px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
                   <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>{s.label}</div>
@@ -446,7 +469,7 @@ export default function ForecastPage() {
                   <div>
                     <div style={{ fontSize: '11px', color: '#d97706', marginBottom: '2px' }}>Sale D+{saleDay} ({saleDiscount}% off)</div>
                     <div style={{ fontSize: '16px', fontWeight: 700, color: '#d97706' }}>{formatNum(saleWeek1Units)} units</div>
-                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>{formatMoney(saleWeek1Rev)} net rev</div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>{formatMoney(saleWeek1Rev, symbol)} net rev</div>
                   </div>
                 )}
               </div>

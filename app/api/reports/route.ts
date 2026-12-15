@@ -23,6 +23,52 @@ async function fetchAllRows<T>(
   return rows
 }
 
+type NameValue = { name: string; value: number }
+
+/** An All Games report split per game. Products belong to the game whose Steam app id they sell under. */
+function splitPerGame(
+  games: { id: string; name: string; steam_app_id: string | null }[],
+  appIds: Record<string, string | null>,
+  revenue: NameValue[],
+  units: NameValue[],
+  coverage: Record<string, number>,
+  wishlists: Record<string, number>,
+) {
+  const lower = (s: string) => s.toLowerCase()
+  const namesByApp = new Map<string, Set<string>>()
+  const appByName = new Map<string, string>()
+  for (const [name, app] of Object.entries(appIds)) {
+    if (!app) continue
+    appByName.set(lower(name), app)
+    namesByApp.set(app, (namesByApp.get(app) || new Set()).add(lower(name)))
+  }
+  const gameByApp = new Map<string, string>()
+  for (const g of games) {
+    if (!g.steam_app_id) continue
+    const shared = games.some(o => o.id !== g.id && o.steam_app_id === g.steam_app_id)
+    // Two games saved with one Steam id: only the one the app is named after owns it
+    if (!shared || namesByApp.get(g.steam_app_id)?.has(lower(g.name))) gameByApp.set(g.steam_app_id, g.id)
+  }
+  const gameFor = (product: string) => {
+    const name = lower(product)
+    const app = appByName.get(name)
+    if (app && gameByApp.has(app)) return gameByApp.get(app)
+    const byName = games.find(g => {
+      const n = lower(g.name)
+      return name === n || (!g.steam_app_id && (name.startsWith(n + ' -') || name.startsWith(n + ':')))
+    })
+    return byName?.id
+  }
+
+  const rows = new Map(games.map(g => [g.id, { name: g.name, net_revenue: 0, net_units: 0, coverage: coverage[g.id] || 0, wishlist_additions: wishlists[g.id] || 0 }]))
+  const other = { name: 'Not linked to a game', net_revenue: 0, net_units: 0, coverage: coverage[''] || 0, wishlist_additions: 0 }
+  for (const p of revenue) (rows.get(gameFor(p.name) || '') || other).net_revenue += Number(p.value) || 0
+  for (const p of units) (rows.get(gameFor(p.name) || '') || other).net_units += Number(p.value) || 0
+  const out = Array.from(rows.values()).sort((a, b) => b.net_revenue - a.net_revenue || b.coverage - a.coverage)
+  if (Math.round(other.net_revenue) || other.net_units || other.coverage) out.push(other)
+  return out
+}
+
 const SOCIAL_SOURCE_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
 const ITEMS_SHOWN = 50
 
@@ -77,6 +123,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const result: Record<string, unknown> = {}
+    const coverageByGame: Record<string, number> = {}
+    const wishlistsByGame: Record<string, number> = {}
     // Each section is independent of the others (they only read request params and
     // write their own key on `result`), so they're run concurrently instead of one
     // after another — the route's total latency used to be the sum of every
@@ -190,6 +238,11 @@ export async function GET(request: NextRequest) {
         })
 
         const publishDates: Record<string, number> = {}
+        for (const item of items) {
+          const joined = item.game as unknown
+          const game = (Array.isArray(joined) ? joined[0] : joined) as { id: string } | null
+          coverageByGame[game?.id || ''] = (coverageByGame[game?.id || ''] || 0) + 1
+        }
         for (const item of enrichedItems) {
           const outlet = item.outlet as Record<string, unknown> | null
           const sourceType = (item.source_type as string | null) || ''
@@ -540,6 +593,7 @@ export async function GET(request: NextRequest) {
               const gid = String(r.game_id || '')
 
               totalAdditions += adds
+              wishlistsByGame[gid] = (wishlistsByGame[gid] || 0) + adds
               totalDeletions += dels
               totalPurchases += purch
               totalGifts += gifts
@@ -608,7 +662,7 @@ export async function GET(request: NextRequest) {
       // without a game apply to every game of the client.
       let chartQuery = supabase
         .from('chart_annotations')
-        .select('id, game_id, annotation_type, event_date, title, notes')
+        .select('id, game_id, annotation_type, event_date, title, notes, platform')
         .eq('client_id', clientId)
 
       if (gameId && /^[0-9a-f-]{36}$/i.test(gameId)) chartQuery = chartQuery.or(`game_id.eq.${gameId},game_id.is.null`)
@@ -624,7 +678,8 @@ export async function GET(request: NextRequest) {
           event_type: annotationType(a.annotation_type).label,
           event_date: a.event_date,
           outlet_or_source: a.title,
-          notes: a.notes
+          notes: a.notes,
+          platform: a.platform
         }))
       ]
     })())
@@ -649,7 +704,28 @@ export async function GET(request: NextRequest) {
       }
     })())
 
+    // For an All Games report: which games the client has, and which app each product sells under
+    let perGame: { games: { id: string; name: string; steam_app_id: string | null }[]; appIds: Record<string, string | null> } | null = null
+    if (!gameId && !section) {
+      tasks.push((async () => {
+        const { data: games } = await supabase.from('games').select('id, name, steam_app_id').eq('client_id', clientId)
+        if (!games || games.length < 2) return
+        const { data: appIds, error } = await supabase.rpc('get_client_product_app_ids', {
+          p_client_id: clientId, p_date_from: dateFrom || null, p_date_to: dateTo || null,
+        })
+        // The split is an extra: the report still loads without it
+        if (error) { console.error('per game split failed:', error.message); return }
+        perGame = { games, appIds: (appIds || {}) as Record<string, string | null> }
+      })())
+    }
+
     await Promise.all(tasks)
+
+    if (perGame) {
+      const { games, appIds } = perGame as { games: { id: string; name: string; steam_app_id: string | null }[]; appIds: Record<string, string | null> }
+      const sales = result.sales as { product_revenue: NameValue[]; product_units: NameValue[] } | undefined
+      result.games_breakdown = splitPerGame(games, appIds, sales?.product_revenue || [], sales?.product_units || [], coverageByGame, wishlistsByGame)
+    }
 
     return NextResponse.json(result)
   } catch (err: unknown) {

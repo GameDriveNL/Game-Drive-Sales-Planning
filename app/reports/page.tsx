@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { AnnotationListCard, ComparisonCard, GameBreakdownCard, WishlistGraphCard, compareRange, comparisonRows, eventRows, extrasHtml, type CompareMode, type Comparison, type GameBreakdownRow } from './ReportExtras'
 import { useSearchParams } from 'next/navigation'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import PptxGenJS from 'pptxgenjs'
@@ -60,10 +61,10 @@ interface WishlistData {
   game_breakdown: { name: string; additions: number; deletions: number; purchases: number }[]
 }
 
-interface EventAnnotation { id: string; game_id: string; event_type: string; event_date: string; outlet_or_source: string | null; notes: string | null }
+interface EventAnnotation { id: string; game_id: string; event_type: string; event_date: string; outlet_or_source: string | null; notes: string | null; platform?: string | null }
 interface ReportData {
   sales?: SalesData; coverage?: CoverageData; social?: SocialData; wishlist?: WishlistData
-  annotations: Annotation[]; eventAnnotations?: EventAnnotation[]; client: { id: string; name: string } | null
+  annotations: Annotation[]; eventAnnotations?: EventAnnotation[]; games_breakdown?: GameBreakdownRow[]; client: { id: string; name: string } | null
   game?: { id: string; name: string } | null
 }
 
@@ -234,6 +235,38 @@ export default function ReportsPage() {
       if (request === reportRequest.current) setLoading(false)
     }
   }, [selectedClient, selectedGame, datePreset, dateFrom, dateTo, filterKey])
+
+  // Comparison with another period, loaded on top of the open report
+  const [compareMode, setCompareMode] = useState<CompareMode>('off')
+  const [compareCustom, setCompareCustom] = useState({ from: '', to: '' })
+  const [comparison, setComparison] = useState<Comparison | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+  const [hideZero, setHideZero] = useState(true)
+  const activeRange = datePreset === 'custom' ? { from: dateFrom, to: dateTo } : getDateRange(datePreset)
+  const compareDates = compareRange(compareMode, activeRange.from || '', activeRange.to || '', compareCustom)
+  const compareFrom = compareDates?.from || ''
+  const compareTo = compareDates?.to || ''
+
+  useEffect(() => {
+    setComparison(null)
+    setCompareError(null)
+    setComparing(false)
+    if (!reportData || stale || !selectedClient || !compareFrom || !compareTo) return
+    let current = true
+    setComparing(true)
+    const params = new URLSearchParams({ client_id: selectedClient, date_from: compareFrom, date_to: compareTo })
+    if (selectedGame) params.set('game_id', selectedGame)
+    fetch(`/api/reports?${params}`)
+      .then(async res => {
+        if (!res.ok) throw new Error()
+        const report = await res.json()
+        if (current) setComparison({ from: compareFrom, to: compareTo, report })
+      })
+      .catch(() => { if (current) setCompareError('The comparison could not be loaded. Please try again.') })
+      .finally(() => { if (current) setComparing(false) })
+    return () => { current = false }
+  }, [reportData, stale, selectedClient, selectedGame, compareFrom, compareTo])
 
   // Once a report is open, changing the client, game or period loads the new one.
   // Custom dates wait for the button, as they are typed in two steps.
@@ -412,9 +445,12 @@ export default function ReportsPage() {
     const w = window.open('', '_blank')
     if (!w) return
 
-    const sales = sections.sales ? reportData.sales : undefined
-    const cov = sections.pr_coverage ? reportData.coverage : undefined
+    const sales = sections.sales && !(hideZero && !reportData.sales?.total_rows) ? reportData.sales : undefined
+    const cov = sections.pr_coverage && !(hideZero && !reportData.coverage?.total_pieces) ? reportData.coverage : undefined
     const social = sections.social ? reportData.social : undefined
+    // "Leave out anything that is zero" drops single empty figures from the stat rows
+    const stat = (value: string | number, label: string) =>
+      hideZero && ['0', '$0', '0.00%', 'N/A'].includes(String(value)) ? '' : `<div class="stat-card"><div class="value">${value}</div><div class="label">${label}</div></div>`
 
     w.document.write(`<!DOCTYPE html><html><head><title>${clientName} Report - ${periodLabel}</title>
 <style>
@@ -451,15 +487,16 @@ export default function ReportsPage() {
 </div>
 
 ${sections.summary && annotations.summary ? `<div class="section"><h2>Executive Summary</h2><div class="annotation">${annotations.summary}</div></div>` : ''}
+${sections.summary ? extrasHtml({ current: reportData, comparison, games: reportData.games_breakdown || [], events: reportData.eventAnnotations || [], hideZero }) : ''}
 
 ${sales ? `
 <div class="section">
   <h2>Sales Performance</h2>
   <div class="stats-grid">
-    <div class="stat-card"><div class="value">${formatCurrency(sales.total_net_revenue)}</div><div class="label">Net Revenue</div></div>
-    <div class="stat-card"><div class="value">${formatNumber(sales.total_net_units)}</div><div class="label">Net Units Sold</div></div>
-    <div class="stat-card"><div class="value">${formatCurrency(sales.avg_price)}</div><div class="label">Avg Price / Unit</div></div>
-    <div class="stat-card"><div class="value">${sales.platform_revenue.length}</div><div class="label">Platforms</div></div>
+    ${stat(formatCurrency(sales.total_net_revenue), 'Net Revenue')}
+    ${stat(formatNumber(sales.total_net_units), 'Net Units Sold')}
+    ${stat(formatCurrency(sales.avg_price), 'Avg Price / Unit')}
+    ${stat(sales.platform_revenue.length, 'Platforms')}
   </div>
   <div class="breakdown-grid">
     <div class="breakdown-card"><h4>Revenue by Platform</h4>${sales.platform_revenue.map(p => `<div class="breakdown-item"><span class="name">${p.name}</span><span class="val">${formatCurrency(p.value)}</span></div>`).join('')}</div>
@@ -473,10 +510,10 @@ ${cov ? `
 <div class="section">
   <h2>PR Coverage</h2>
   <div class="stats-grid">
-    <div class="stat-card"><div class="value">${formatNumber(cov.total_pieces)}</div><div class="label">Total Pieces</div></div>
-    <div class="stat-card"><div class="value">${formatNumber(cov.total_audience_reach)}</div><div class="label">Audience Reach</div></div>
-    <div class="stat-card"><div class="value">${formatNumber(cov.estimated_views)}</div><div class="label">Est. Views</div></div>
-    <div class="stat-card"><div class="value">${cov.avg_review_score ?? 'N/A'}</div><div class="label">Avg Review Score</div></div>
+    ${stat(formatNumber(cov.total_pieces), 'Total Pieces')}
+    ${stat(formatNumber(cov.total_audience_reach), 'Audience Reach')}
+    ${stat(formatNumber(cov.estimated_views), 'Est. Views')}
+    ${stat(cov.avg_review_score ?? 'N/A', 'Avg Review Score')}
   </div>
   <div class="breakdown-grid">
     <div class="breakdown-card"><h4>By Tier</h4>${cov.tier_breakdown.map(t => `<div class="breakdown-item"><span class="name">Tier ${t.name}</span><span class="val">${t.value}</span></div>`).join('')}</div>
@@ -498,10 +535,10 @@ ${social && social.total_posts > 0 ? `
 <div class="section">
   <h2>Social Media</h2>
   <div class="stats-grid">
-    <div class="stat-card"><div class="value">${formatNumber(social.total_posts)}</div><div class="label">Total Posts</div></div>
-    <div class="stat-card"><div class="value">${formatNumber(social.total_reach)}</div><div class="label">Combined Followers</div></div>
-    <div class="stat-card"><div class="value">${formatNumber(social.total_engagement)}</div><div class="label">Total Engagement</div></div>
-    <div class="stat-card"><div class="value">${social.engagement_rate.toFixed(2)}%</div><div class="label">Engagement Rate</div></div>
+    ${stat(formatNumber(social.total_posts), 'Total Posts')}
+    ${stat(formatNumber(social.total_reach), 'Combined Followers')}
+    ${stat(formatNumber(social.total_engagement), 'Total Engagement')}
+    ${stat(`${social.engagement_rate.toFixed(2)}%`, 'Engagement Rate')}
   </div>
   ${social.platform_breakdown.length > 0 ? `<h3>By Platform</h3><table><thead><tr><th>Platform</th><th>Posts</th><th style="text-align:right">Followers</th><th style="text-align:right">Views</th><th style="text-align:right">Likes</th><th style="text-align:right">Comments</th><th style="text-align:right">Shares</th></tr></thead><tbody>
     ${social.platform_breakdown.map(p => `<tr><td style="text-transform:capitalize">${p.platform}</td><td>${p.count}</td><td style="text-align:right">${formatNumber(p.total_followers)}</td><td style="text-align:right">${formatNumber(p.total_views)}</td><td style="text-align:right">${formatNumber(p.total_likes)}</td><td style="text-align:right">${formatNumber(p.total_comments)}</td><td style="text-align:right">${formatNumber(p.total_shares)}</td></tr>`).join('')}
@@ -565,7 +602,28 @@ ${social && social.total_posts > 0 ? `
           summaryStats.push({ label: 'Coverage Pieces', value: formatNumber(reportData.coverage.total_pieces) })
           summaryStats.push({ label: 'Audience Reach', value: formatNumber(reportData.coverage.total_audience_reach) })
         }
-        if (summaryStats.length > 0) addStatRow(slide, summaryStats.slice(0, 4), 1.2)
+        const shownStats = hideZero ? summaryStats.filter(x => !['0', '$0'].includes(x.value)) : summaryStats
+        if (shownStats.length > 0) addStatRow(slide, shownStats.slice(0, 4), 1.2)
+
+        const addTableSlide = (heading: string, header: string[], rows: string[][]) => {
+          if (rows.length === 0) return
+          const tableSlide = pptx.addSlide()
+          tableSlide.addText(heading, { x: 0.8, y: 0.3, w: 8.4, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: 'Arial' })
+          const body: PptxGenJS.TableRow[] = [
+            header.map(text => ({ text, options: { bold: true, fontSize: 10, color: WHITE, fill: { color: '475569' } } })),
+            ...rows.slice(0, 14).map(row => row.map(text => ({ text, options: { fontSize: 10 } }))),
+          ]
+          tableSlide.addTable(body, { x: 0.8, y: 1.1, w: 8.4, border: { type: 'solid', pt: 0.5, color: 'E2E8F0' }, rowH: 0.28 })
+        }
+        if (comparison) {
+          addTableSlide(`Compared with ${comparison.from} to ${comparison.to}`, ['', 'This period', 'Compared period', 'Change', '%'],
+            comparisonRows(reportData, comparison.report).filter(r => !r.empty).map(r => [r.label, r.now, r.then, r.change, r.percent]))
+        }
+        addTableSlide('Per game', ['Game', 'Net revenue', 'Units sold', 'Coverage pieces', 'Wishlist additions'],
+          (reportData.games_breakdown || [])
+            .filter(g => !hideZero || g.net_revenue || g.net_units || g.coverage || g.wishlist_additions)
+            .map(g => [g.name, formatCurrency(g.net_revenue), formatNumber(g.net_units), formatNumber(g.coverage), formatNumber(g.wishlist_additions)]))
+        addTableSlide('Annotations in this period', ['Date', 'Annotation', 'Notes'], eventRows(reportData.eventAnnotations || []))
 
         if (annotations.summary) {
           slide.addText(annotations.summary.substring(0, 800), { x: 0.8, y: 2.6, w: 8.4, h: 3.5, fontSize: 12, color: '334155', fontFace: 'Arial', valign: 'top', paraSpaceAfter: 6 })
@@ -573,7 +631,7 @@ ${social && social.total_posts > 0 ? `
       }
 
       // --- Sales slide ---
-      if (sections.sales && reportData.sales) {
+      if (sections.sales && reportData.sales && !(hideZero && !reportData.sales.total_rows)) {
         const s = reportData.sales
         const slide = pptx.addSlide()
         slide.addText('Sales Performance', { x: 0.8, y: 0.3, w: 8.4, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: 'Arial' })
@@ -821,6 +879,29 @@ ${social && social.total_posts > 0 ? `
               {loading ? 'Loading...' : 'Generate Report'}
             </button>
             {reportData && !stale && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Compare with</label>
+                <select style={{ ...selectStyle, minWidth: '190px' }} value={compareMode} onChange={e => setCompareMode(e.target.value as CompareMode)}>
+                  <option value="off">No comparison</option>
+                  {datePreset !== 'allTime' && <option value="previous">The period before</option>}
+                  {datePreset !== 'allTime' && <option value="last_year">Same dates last year</option>}
+                  <option value="custom">Other dates</option>
+                </select>
+              </div>
+            )}
+            {reportData && !stale && compareMode === 'custom' && (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Compare from</label>
+                  <input type="date" style={{ ...selectStyle, minWidth: '140px' }} value={compareCustom.from} onChange={e => setCompareCustom(c => ({ ...c, from: e.target.value }))} />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Compare to</label>
+                  <input type="date" style={{ ...selectStyle, minWidth: '140px' }} value={compareCustom.to} onChange={e => setCompareCustom(c => ({ ...c, to: e.target.value }))} />
+                </div>
+              </>
+            )}
+            {reportData && !stale && (
               <>
                 <button style={btnOutline} onClick={() => setShowExportModal(true)}>Export Report</button>
                 <button
@@ -1048,6 +1129,11 @@ ${social && social.total_posts > 0 ? `
                   </div>
                 )
               })()}
+
+              <WishlistGraphCard daily={reportData.wishlist?.daily || []} events={reportData.eventAnnotations || []} />
+              <AnnotationListCard events={reportData.eventAnnotations || []} />
+              <ComparisonCard current={reportData} comparison={comparison} loading={comparing} error={compareError} />
+              <GameBreakdownCard rows={reportData.games_breakdown || []} />
 
               {/* Quick breakdowns */}
               <div style={breakGrid}>
@@ -1974,6 +2060,11 @@ ${social && social.total_posts > 0 ? `
                 </label>
               ))}
             </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '24px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={hideZero} onChange={e => setHideZero(e.target.checked)} style={{ width: '16px', height: '16px' }} />
+              <span style={{ fontSize: '14px', color: '#334155' }}>Leave out numbers and sections that are zero</span>
+            </label>
 
             <div style={{ marginBottom: '16px', fontSize: '14px', fontWeight: 600, color: '#334155' }}>Export Format</div>
             <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>

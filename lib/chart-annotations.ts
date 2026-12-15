@@ -15,6 +15,9 @@ export const ANNOTATION_TYPES = [
 
 export type AnnotationType = typeof ANNOTATION_TYPES[number]['value']
 
+/** An annotation without a platform is about all of them */
+export const ANNOTATION_PLATFORMS = ['Steam', 'PlayStation', 'Xbox', 'Nintendo', 'Epic', 'Other'] as const
+
 export interface ChartAnnotation {
   id: string
   client_id: string
@@ -23,8 +26,14 @@ export interface ChartAnnotation {
   annotation_type: AnnotationType
   title: string
   notes: string | null
+  platform?: string | null
+  source_name?: string | null
   game?: { name: string } | null
 }
+
+/** "Gallipoli, Steam": what an annotation is narrowed to, or an empty string */
+export const annotationScope = (a: Pick<ChartAnnotation, 'game' | 'platform'>) =>
+  [a.game?.name, a.platform].filter(Boolean).join(', ')
 
 export const annotationType = (value: string) =>
   ANNOTATION_TYPES.find(t => t.value === value) || ANNOTATION_TYPES[ANNOTATION_TYPES.length - 1]

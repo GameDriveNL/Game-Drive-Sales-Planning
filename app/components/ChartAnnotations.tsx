@@ -5,10 +5,27 @@ import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
 import { format } from 'date-fns'
 import { useAuth } from '@/lib/auth-context'
 import { normalizeToLocalDate } from '@/lib/dateUtils'
-import { ANNOTATION_TYPES, annotationPosition, annotationType, gameForProduct, type ChartAnnotation } from '@/lib/chart-annotations'
+import { ANNOTATION_TYPES, ANNOTATION_PLATFORMS, annotationPosition, annotationScope, annotationType, gameForProduct, type ChartAnnotation } from '@/lib/chart-annotations'
+import type { CoverageMatch, CoveragePiece, Spike } from '@/lib/annotation-insights'
 import styles from './ChartAnnotations.module.css'
 
 type GameOption = { id: string; name: string }
+
+const emptyForm = { event_date: '', annotation_type: 'launch', title: '', game_id: '', platform: '', source_name: '', notes: '' }
+
+function Pieces({ pieces }: { pieces: CoveragePiece[] }) {
+  return (
+    <ul className={styles.pieces}>
+      {pieces.map(p => (
+        <li key={p.url}>
+          <a href={p.url} target="_blank" rel="noopener noreferrer">{p.outlet || p.title}</a>
+          <span>{[p.tier && `Tier ${p.tier}`, p.reach > 0 && `${p.reach.toLocaleString('en-US')} reach`, p.date].filter(Boolean).join(' · ')}</span>
+          {p.outlet && <small>{p.title}</small>}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 const isClient = (id: string) => !!id && id !== 'all'
 
@@ -71,16 +88,44 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [form, setForm] = useState({ event_date: '', annotation_type: 'launch', title: '', game_id: '', notes: '' })
+  const [form, setForm] = useState(emptyForm)
+  const [coverage, setCoverage] = useState<{ id: string; data: CoverageMatch | null; loading: boolean } | null>(null)
+  const [spikes, setSpikes] = useState<{ data: Spike[]; loading: boolean } | null>(null)
 
   const shownClient = useRef(clientId)
   shownClient.current = clientId
 
-  useEffect(() => { setAdding(false); setSaving(false); setExpanded(false); setError(null) }, [clientId])
+  useEffect(() => { setAdding(false); setSaving(false); setExpanded(false); setError(null); setCoverage(null) }, [clientId])
+  useEffect(() => { setSpikes(null) }, [clientId, state.gameId])
 
-  function openForm() {
-    setForm({ event_date: format(new Date(), 'yyyy-MM-dd'), annotation_type: 'launch', title: '', game_id: state.gameId, notes: '' })
+  function openForm(prefill: Partial<typeof emptyForm> = {}) {
+    setForm({ ...emptyForm, event_date: format(new Date(), 'yyyy-MM-dd'), game_id: state.gameId, ...prefill })
     setError(null); setAdding(true)
+  }
+
+  async function findSpikes() {
+    setSpikes({ data: [], loading: true }); setError(null)
+    try {
+      const res = await fetch(`/api/annotations?client_id=${clientId}&spikes=1${state.gameId ? `&game_id=${state.gameId}` : ''}`)
+      if (!res.ok) throw new Error()
+      const json = await res.json()
+      if (shownClient.current === clientId) setSpikes({ data: json.data || [], loading: false })
+    } catch {
+      if (shownClient.current === clientId) { setSpikes(null); setError('Could not check for spikes. Please try again.') }
+    }
+  }
+
+  async function showCoverage(a: ChartAnnotation) {
+    if (coverage?.id === a.id) { setCoverage(null); return }
+    setCoverage({ id: a.id, data: null, loading: true }); setError(null)
+    try {
+      const res = await fetch(`/api/annotations?client_id=${a.client_id}&coverage_for=${a.id}`)
+      if (!res.ok) throw new Error()
+      const json = await res.json()
+      setCoverage(current => (current?.id === a.id ? { id: a.id, data: json.data, loading: false } : current))
+    } catch {
+      setCoverage(null); setError('Could not load the PR coverage. Please try again.')
+    }
   }
 
   async function save(e: React.FormEvent) {
@@ -90,11 +135,12 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
       const res = await fetch('/api/annotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, client_id: clientId, game_id: form.game_id || null })
+        body: JSON.stringify({ ...form, client_id: clientId, game_id: form.game_id || null, platform: form.platform || null })
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save the annotation')
       if (shownClient.current !== clientId) return
       setAdding(false)
+      setSpikes(current => current && { ...current, data: current.data.filter(s => s.date !== form.event_date) })
       await state.reload()
     } catch (err) {
       if (shownClient.current === clientId) setError(err instanceof Error ? err.message : 'Could not save the annotation')
@@ -114,6 +160,7 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
   }
 
   const shown = expanded ? state.annotations : state.annotations.slice(0, 6)
+  const open = coverage && state.annotations.find(a => a.id === coverage.id)
 
   return (
     <div className={styles.panel}>
@@ -126,6 +173,11 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
               ? 'Mark a launch, pre-order or spike so it shows on the charts.'
               : `${state.annotations.length} saved. Those within a chart's dates show as markers.`}
         </span>
+        {isClient(clientId) && (
+          <button type="button" className={styles.secondary} disabled={spikes?.loading} onClick={() => spikes ? setSpikes(null) : findSpikes()}>
+            {spikes?.loading ? 'Checking...' : spikes ? 'Hide spikes' : 'Find sales spikes'}
+          </button>
+        )}
         {canEdit && isClient(clientId) && (
           <button type="button" className={styles.add} onClick={() => adding ? setAdding(false) : openForm()}>
             {adding ? 'Cancel' : '+ Add annotation'}
@@ -134,6 +186,33 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
       </div>
 
       {(error || state.error) && <div className={styles.error}>{error || state.error}</div>}
+
+      {spikes && !spikes.loading && (
+        <div className={styles.box}>
+          {spikes.data.length === 0 ? (
+            <span className={styles.hint}>No unexplained spikes in the last 90 days. A spike is a day with at least 2.5 times the usual revenue and no annotation yet.</span>
+          ) : spikes.data.map(s => (
+            <div key={s.date} className={styles.spike}>
+              <div className={styles.spikeHead}>
+                <strong>{format(normalizeToLocalDate(s.date), 'MMM d, yyyy')}</strong>
+                <span>${s.revenue.toLocaleString('en-US')}, about {s.times}x a normal day</span>
+                {canEdit && (
+                  <button type="button" className={styles.secondary} onClick={() => openForm({
+                    event_date: s.date, annotation_type: 'spike', title: 'Sales spike',
+                    source_name: s.coverage[0]?.outlet || '',
+                  })}>Add as annotation</button>
+                )}
+              </div>
+              {s.coverage_total === 0
+                ? <span className={styles.hint}>PR check: no approved coverage in the 3 days before.</span>
+                : <>
+                    <span className={styles.hint}>PR check: {s.coverage_total} {s.coverage_total === 1 ? 'piece' : 'pieces'} of coverage in the 3 days before.</span>
+                    <Pieces pieces={s.coverage} />
+                  </>}
+            </div>
+          ))}
+        </div>
+      )}
 
       {adding && (
         <form className={styles.form} onSubmit={save}>
@@ -149,7 +228,14 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
               {state.games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           </label>
+          <label>Platform
+            <select value={form.platform} onChange={e => setForm(f => ({ ...f, platform: e.target.value }))}>
+              <option value="">All platforms</option>
+              {ANNOTATION_PLATFORMS.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
           <label>Title<input required maxLength={120} placeholder="Trailer released" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} /></label>
+          <label>Influencer or outlet<input maxLength={120} placeholder="Optional, e.g. IGN" value={form.source_name} onChange={e => setForm(f => ({ ...f, source_name: e.target.value }))} /></label>
           <label className={styles.wide}>Notes<input maxLength={1000} placeholder="Optional" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></label>
           <button type="submit" className={styles.save} disabled={saving || !form.title.trim()}>{saving ? 'Saving...' : 'Save'}</button>
         </form>
@@ -163,12 +249,27 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
               <li key={a.id} title={a.notes || undefined}>
                 <span className={styles.type} style={{ backgroundColor: type.color }}>{type.label}</span>
                 <span className={styles.date}>{format(normalizeToLocalDate(a.event_date), 'MMM d, yyyy')}</span>
-                <span className={styles.text}>{a.title}{a.game?.name ? <em> {a.game.name}</em> : null}</span>
+                <span className={styles.text}>{a.title}{annotationScope(a) ? <em> {annotationScope(a)}</em> : null}</span>
+                <button type="button" className={styles.pr} onClick={() => showCoverage(a)} aria-expanded={coverage?.id === a.id}>PR</button>
                 {canEdit && <button type="button" aria-label={`Delete ${a.title}`} onClick={() => remove(a)}>×</button>}
               </li>
             )
           })}
         </ul>
+      )}
+      {coverage && open && (
+        <div className={styles.box}>
+          {coverage.loading || !coverage.data ? <span className={styles.hint}>Loading PR coverage...</span> : (
+            <>
+              <span className={styles.hint}>
+                {coverage.data.total === 0
+                  ? `No approved PR coverage${coverage.data.source_name ? ` from "${coverage.data.source_name}"` : ''} in the week before or the two weeks after "${open.title}".`
+                  : `${coverage.data.total} ${coverage.data.total === 1 ? 'piece' : 'pieces'} of PR coverage${coverage.data.source_name ? ` matching "${coverage.data.source_name}"` : ''} around "${open.title}" (a week before to two weeks after), ${coverage.data.reach.toLocaleString('en-US')} combined reach.`}
+              </span>
+              <Pieces pieces={coverage.data.pieces} />
+            </>
+          )}
+        </div>
       )}
       {state.annotations.length > 6 && (
         <button type="button" className={styles.more} onClick={() => setExpanded(v => !v)}>
@@ -200,7 +301,7 @@ export function AnnotationMarkers({ annotations, x, top, bottom, size = 5 }: {
         const at = x(date)
         if (at === null) return null
         const color = annotationType(items[0].annotation_type).color
-        const text = items.map(a => `${annotationType(a.annotation_type).label}: ${a.title}${a.notes ? ` (${a.notes})` : ''}`).join('\n')
+        const text = items.map(a => `${annotationType(a.annotation_type).label}: ${a.title}${annotationScope(a) ? ` [${annotationScope(a)}]` : ''}${a.notes ? ` (${a.notes})` : ''}`).join('\n')
         return (
           <g key={date} style={{ cursor: 'help' }}>
             <title>{`${format(normalizeToLocalDate(date), 'MMM d, yyyy')}\n${text}`}</title>

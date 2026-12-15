@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import { normalizeToLocalDate } from '@/lib/dateUtils'
-import { annotationPosition, annotationType, lastSpanDays, type ChartAnnotation } from '@/lib/chart-annotations'
+import { annotationPosition, annotationScope, annotationType, lastSpanDays, type ChartAnnotation } from '@/lib/chart-annotations'
 import styles from './DashboardTrendChart.module.css'
 
 export interface DashboardTrend {
@@ -216,7 +216,7 @@ export default function DashboardTrendChart({ trend, loading, annotations }: {
             <strong>{format(normalizeToLocalDate(hovered.date), 'EEE, MMM d, yyyy')}</strong>
             {hasRevenue && <div><i className={styles.swatchRev} /> Revenue {money(hovered.revenue)}</div>}
             {hovered.wishlists !== null && <div><i className={styles.swatchWl} /> Wishlists {count(hovered.wishlists)}</div>}
-            {hovered.notes.map(a => <div key={a.id} className={styles.tipNote}>{annotationType(a.annotation_type).label}: {a.title}</div>)}
+            {hovered.notes.map(a => <div key={a.id} className={styles.tipNote}>{annotationType(a.annotation_type).label}: {a.title}{a.platform ? ` (${a.platform})` : ''}</div>)}
           </div>
         )}
 
@@ -228,7 +228,7 @@ export default function DashboardTrendChart({ trend, loading, annotations }: {
               return (
                 <div key={a.id} className={styles.noteBlock}>
                   <span className={styles.noteType} style={{ backgroundColor: type.color }}>{type.label}</span>
-                  <span>{a.title}{a.game?.name ? ` (${a.game.name})` : ''}</span>
+                  <span>{a.title}{annotationScope(a) ? ` (${annotationScope(a)})` : ''}</span>
                   {a.notes && <div className={styles.noteText}>{a.notes}</div>}
                 </div>
               )
