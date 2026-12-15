@@ -26,7 +26,7 @@ import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { stalkTikTokUser, classifyTier } from '@/lib/tiktok-stalk'
-import { scoreConfidence } from '@/lib/coverage-confidence'
+import { scoreConfidence, getCreatorStanding, type CreatorStanding } from '@/lib/coverage-confidence'
 import { detectNoise } from '@/lib/noise-detector'
 
 export const dynamic = 'force-dynamic'
@@ -161,6 +161,7 @@ export async function GET(request: NextRequest) {
   }
 
   const outletCache = new Map<string, string | null>()
+  const standings = new Map<string, CreatorStanding>()
   async function ensureOutlet(handle: string, displayName: string, followers: number | null, tier: string): Promise<string | null> {
     const domain = `tiktok.com/@${handle}`
     if (outletCache.has(domain)) return outletCache.get(domain)!
@@ -211,6 +212,13 @@ export async function GET(request: NextRequest) {
             aliasKeywords: keywordsByGame.get(gameId) ?? [],
           })
           if (conf.tier === 'NOISE' || conf.tier === 'WEAK') continue  // TikTok descs are usually full; weak = unrelated post by known creator
+          const standingKey = `${h}:${gameId}`
+          if (!standings.has(standingKey)) {
+            standings.set(standingKey, await getCreatorStanding(supabase, `tiktok.com/@${h}`, gameId))
+          }
+          const standing = standings.get(standingKey)
+          if (standing === 'skip') continue
+          const approvalStatus = standing === 'review' ? 'pending_review' as const : conf.approvalStatus
           const noise = detectNoise({
             title: v.description, description: v.description,
             audienceFollowers: stalk.followerCount,
@@ -240,14 +248,14 @@ export async function GET(request: NextRequest) {
               matched_keyword: conf.matchedKeyword,
               match_location: conf.matchLocation,
             },
-            approval_status: conf.approvalStatus,
+            approval_status: approvalStatus,
             discovered_at: new Date().toISOString(),
             noise_flags: noise.flags,
             noise_classified_at: new Date().toISOString(),
           })
           if (!error) {
             inserted++
-            if (conf.approvalStatus === 'auto_approved') autoApproved++
+            if (approvalStatus === 'auto_approved') autoApproved++
             else pending++
           }
         }

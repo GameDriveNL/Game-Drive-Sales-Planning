@@ -151,7 +151,7 @@ const SECTIONS: Section[] = [
     blocks: [
       { kind: 'p', text: 'Discovers and tracks coverage for client games across RSS feeds, Google News, web search, YouTube, Twitch, Reddit and TikTok. Twitter/X and Instagram are optional paid sources and may be switched off.' },
       { kind: 'h3', text: 'Feed' },
-      { kind: 'p', text: 'Your main inbox. Gemini scores new items: 80 or higher is approved automatically, below 30 is rejected, and the rest wait for review. Some creator videos are approved automatically when the game name is in the title. Approved items count toward PR reports. You can also add items by hand or with Import CSV.' },
+      { kind: 'p', text: 'Your main inbox. Gemini scores new items: 80 or higher is approved automatically, below 30 is rejected, and the rest wait for review. Some creator videos are approved automatically when the game name is in the title. If everything from a creator has been rejected for that game so far, their new videos wait for review instead, and blacklisted outlets are skipped. Approved items count toward PR reports. You can also add items by hand or with Import CSV.' },
       { kind: 'h3', text: 'Sources' },
       { kind: 'p', text: 'Where coverage gets discovered. A Retroactive Search panel finds past coverage for one game. Below it are three tabs:' },
       { kind: 'list', items: [

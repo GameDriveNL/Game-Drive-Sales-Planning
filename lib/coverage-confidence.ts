@@ -123,3 +123,49 @@ export function scoreConfidence(input: ConfidenceInput): ConfidenceResult {
     matchLocation: 'none',
   }
 }
+
+/**
+ * What a forward poller may do with a new post from a creator we already know.
+ *
+ * The pollers revisit every creator that ever matched a game, including ones
+ * whose posts were all turned down. With a game named after something else
+ * (Gallipoli is also a town in Italy) that let a nightlife channel get every
+ * upload auto-approved, because the word was in the title.
+ *
+ *   skip    the outlet is blacklisted
+ *   review  this creator has rejected posts for this game and no approved ones
+ *   trust   anything else: the normal confidence score decides
+ */
+export type CreatorStanding = 'skip' | 'review' | 'trust'
+
+export async function getCreatorStanding(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  outletDomain: string,
+  gameId: string,
+): Promise<CreatorStanding> {
+  const { data: outlet, error } = await supabase
+    .from('outlets')
+    .select('id, is_blacklisted')
+    .eq('domain', outletDomain)
+    .maybeSingle()
+  if (error) return 'review'
+  if (!outlet) return 'trust'
+  if (outlet.is_blacklisted) return 'skip'
+
+  const has = async (statuses: string[]): Promise<boolean | null> => {
+    const { data, error: e } = await supabase
+      .from('coverage_items')
+      .select('id')
+      .eq('outlet_id', outlet.id)
+      .eq('game_id', gameId)
+      .in('approval_status', statuses)
+      .limit(1)
+    return e ? null : (data?.length ?? 0) > 0
+  }
+  const approved = await has(['auto_approved', 'manually_approved'])
+  if (approved === null) return 'review'
+  if (approved) return 'trust'
+  const rejected = await has(['rejected'])
+  return rejected === false ? 'trust' : 'review'
+}

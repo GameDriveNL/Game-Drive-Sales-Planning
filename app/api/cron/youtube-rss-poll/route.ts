@@ -31,7 +31,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
-import { scoreConfidence } from '@/lib/coverage-confidence'
+import { scoreConfidence, getCreatorStanding, type CreatorStanding } from '@/lib/coverage-confidence'
 import { recordScannerError } from '@/lib/scanner-errors'
 import { detectNoise } from '@/lib/noise-detector'
 import { findExistingUrls } from '@/lib/existing-urls'
@@ -195,6 +195,7 @@ export async function GET(request: NextRequest) {
 
   // Outlet cache
   const outletCache = new Map<string, string | null>()
+  const standings = new Map<string, CreatorStanding>()
   async function ensureChannelOutlet(channelId: string, channelName: string): Promise<string | null> {
     const domain = `youtube.com/channel/${channelId}`
     if (outletCache.has(domain)) return outletCache.get(domain)!
@@ -267,6 +268,12 @@ export async function GET(request: NextRequest) {
             aliasKeywords: keywordsByGame.get(gameId) ?? [],
           })
           if (conf.tier === 'NOISE') continue  // don't waste DB space
+          const standingKey = `${cid}:${gameId}`
+          if (!standings.has(standingKey)) {
+            standings.set(standingKey, await getCreatorStanding(supabase, `youtube.com/channel/${cid}`, gameId))
+          }
+          const standing = standings.get(standingKey)
+          if (standing === 'skip') continue
           knownUrls.add(watchUrl)
           // Classify item-level noise patterns (fan crossover, sequel
           // speculation, music remix, etc.) — stored as a tag array on
@@ -304,7 +311,7 @@ export async function GET(request: NextRequest) {
               noise_reasons: noise.reasons,
             },
             noise_flags: noise.flags,
-            approval_status: conf.approvalStatus,
+            approval_status: standing === 'review' ? 'pending_review' : conf.approvalStatus,
             discovered_at: new Date().toISOString(),
           })
           if (!error) inserted++
