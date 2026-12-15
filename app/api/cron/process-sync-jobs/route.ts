@@ -118,7 +118,10 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
       return { type: 'playstation', ...psBody };
     }
 
-    // Default: Steam sync
+    // Default: Steam sync. 'steam_returns_backfill' is the same fetch, but it only fills in
+    // steam_sales.units_returned on existing rows (see processSingleDate) and touches no
+    // sync bookkeeping, so it cannot change any other number.
+    const returnsOnly = job.job_type === 'steam_returns_backfill';
     const { data: keyData } = await supabase
       .from('steam_api_keys')
       .select('*')
@@ -225,7 +228,7 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
       if (attempted > 0 && Date.now() > batchDeadline) break; // the rest carries over to the next cron run
       attempted++;
       try {
-        const result = await processSingleDate(financialApiKey, dateStr, job.client_id, partnerMap, learnState, onlyPartnerId);
+        const result = await processSingleDate(financialApiKey, dateStr, job.client_id, partnerMap, learnState, onlyPartnerId, returnsOnly);
         totalImported += result.imported;
         totalSkipped += result.skipped;
         result.unmappedPartnerIds.forEach(p => unmappedPartners.add(p));
@@ -260,7 +263,7 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
     // Through the agency with zero rows means Game Drive's account has no view of
     // this client, so call that a failure instead of pretending history is loaded.
     let backfillFailed = false;
-    if (isComplete && job.is_history_backfill) {
+    if (isComplete && job.is_history_backfill && !returnsOnly) {
       if (onlyPartnerId && totalImported === 0) {
         backfillFailed = true;
         await supabase
@@ -279,7 +282,7 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
     }
 
     // Settings > Client Keys shows this date on the client's card.
-    if (isComplete && !backfillFailed) {
+    if (isComplete && !backfillFailed && !returnsOnly) {
       await supabase
         .from('steam_api_keys')
         .update({ last_sync_date: new Date().toISOString().split('T')[0] })
@@ -287,7 +290,7 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
     }
 
     // The agency feed's highwatermark says nothing about the client's own key.
-    if (changedDates.highwatermark && !onlyPartnerId) {
+    if (changedDates.highwatermark && !onlyPartnerId && !returnsOnly) {
       await supabase
         .from('steam_api_keys')
         .update({ highwatermark: changedDates.highwatermark })
@@ -368,7 +371,9 @@ async function processSingleDate(
   clientId: string,
   partnerMap: PartnerClientMap,
   learnState: { done: boolean },
-  onlyPartnerId: string | null = null
+  onlyPartnerId: string | null = null,
+  // Only set units_returned on rows that already exist; never insert or change anything else
+  returnsOnly = false
 ): Promise<{ imported: number; skipped: number; unmappedPartnerIds: Set<string> }> {
   const unmappedPartnerIds = new Set<string>();
   // Use GetDetailedSales endpoint (same as the working sync route). Steam
@@ -452,6 +457,9 @@ async function processSingleDate(
       // Steam reports free products (free DLC, demos, retail keys) ONLY as activations:
       // units and revenue are 0 on those rows.
       units_activated: Number(result.gross_units_activated) || 0,
+      // Units Steam counted as returned (units_sold is already net of them). Steam may send the
+      // count with a minus sign, so take the size of it.
+      units_returned: Math.abs(Number(result.gross_units_returned) || 0),
       // One row per package: without this every package of a game (base game, DLCs, editions)
       // collapsed into a single row per day and country, named after whichever came first.
       steam_package_id: result.packageid ? Number(result.packageid) : 0
@@ -481,6 +489,7 @@ async function processSingleDate(
       existing.gross_revenue += salesData.gross_revenue;
       existing.net_revenue += salesData.net_revenue;
       existing.units_activated += salesData.units_activated;
+      existing.units_returned += salesData.units_returned;
     } else {
       salesDataMap.set(key, salesData);
     }
@@ -488,6 +497,26 @@ async function processSingleDate(
 
   const salesDataBatch = Array.from(salesDataMap.values());
   console.log(`[Cron] Deduplicated ${results.length} records to ${salesDataBatch.length} unique rows`);
+
+  if (returnsOnly) {
+    // Returns backfill: set units_returned on existing rows only, through apply_steam_returns
+    // (it matches on the full unique key and never inserts). Send every row, zeros included,
+    // so a wrong earlier value is corrected too; the function skips rows that already match.
+    const returnRows = salesDataBatch.map(r => ({
+      client_id: r.client_id, sale_date: r.sale_date, app_id: r.app_id, product_type: r.product_type,
+      country_code: r.country_code, steam_package_id: r.steam_package_id, units_returned: r.units_returned
+    }));
+    let updated = 0;
+    for (let i = 0; i < returnRows.length; i += 500) {
+      const { data, error: rpcError } = await supabase.rpc('apply_steam_returns', { p_rows: returnRows.slice(i, i + 500) });
+      if (rpcError) {
+        console.error(`[Cron] Error applying returns for ${dateStr}:`, rpcError);
+        return { imported: updated, skipped: returnRows.length - i, unmappedPartnerIds };
+      }
+      updated += Number(data) || 0;
+    }
+    return { imported: updated, skipped: 0, unmappedPartnerIds };
+  }
 
   // Single batch upsert for all records
   const { error, count } = await supabase
