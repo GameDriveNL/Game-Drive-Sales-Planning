@@ -49,7 +49,8 @@ export async function GET(
       .eq('id', game.client_id)
       .single()
 
-    // Get approved coverage items
+    // Get approved coverage items, a page at a time: the totals have to count all of them
+    const feedQuery = () => {
     let query = supabase
       .from('coverage_items')
       .select(`
@@ -66,18 +67,26 @@ export async function GET(
       .or(`game_id.eq.${game.id},and(game_id.is.null,or(client_id.is.null,client_id.eq.${game.client_id}),title.ilike.${quotedContains(game.name)})`)
       .in('approval_status', ['auto_approved', 'manually_approved'])
       .order('publish_date', { ascending: false })
+      .order('id', { ascending: true })
 
     if (coverageType) query = query.eq('coverage_type', coverageType)
     if (dateFrom) query = query.gte('publish_date', dateFrom)
     if (dateTo) query = query.lte('publish_date', dateTo)
 
-    const { data: items, error: itemsError } = await query.limit(500)
+    return query
+    }
 
-    if (itemsError) throw itemsError
+    const items: Record<string, unknown>[] = []
+    for (let start = 0; start < 20000; start += 1000) {
+      const { data: page, error: itemsError } = await feedQuery().range(start, start + 999)
+      if (itemsError) throw itemsError
+      items.push(...((page || []) as unknown as Record<string, unknown>[]))
+      if (!page || page.length < 1000) break
+    }
 
     let videoViews = 0
-    const coverageItems = (items || []).map(row => {
-      const { source_type, source_metadata, ...item } = row as Record<string, unknown>
+    const coverageItems = items.map(row => {
+      const { source_type, source_metadata, ...item } = row
       const views = youtubeReach({ source_type, source_metadata })
       if (views === null) return item
       videoViews += views
