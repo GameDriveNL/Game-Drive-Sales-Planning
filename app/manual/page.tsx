@@ -151,7 +151,7 @@ const SECTIONS: Section[] = [
     blocks: [
       { kind: 'p', text: 'Discovers and tracks coverage for client games across RSS feeds, Google News, web search, YouTube, Twitch, Reddit and TikTok. Twitter/X and Instagram are optional paid sources and may be switched off.' },
       { kind: 'h3', text: 'Feed' },
-      { kind: 'p', text: 'Your main inbox. Gemini scores new items: 80 or higher is approved automatically, below 30 is rejected, and the rest wait for review. Some creator videos are approved automatically when the game name is in the title. If everything from a creator has been rejected for that game so far, their new videos wait for review instead, and blacklisted outlets are skipped. Approved items count toward PR reports. You can also add items by hand or with Import CSV.' },
+      { kind: 'p', text: 'Your main inbox. Gemini scores new items: 80 or higher is approved automatically, below 30 is rejected, and the rest wait for review. Web search results are never approved on how well they rank for the game\'s name alone. Some creator videos are approved automatically when the game name is in the title. If everything from a creator has been rejected for that game so far, their new videos wait for review instead, and blacklisted outlets are skipped. Approved items count toward PR reports. You can also add items by hand or with Import CSV.' },
       { kind: 'h3', text: 'Sources' },
       { kind: 'p', text: 'Where coverage gets discovered. A Retroactive Search panel finds past coverage for one game. Below it are three tabs:' },
       { kind: 'list', items: [
@@ -165,7 +165,7 @@ const SECTIONS: Section[] = [
       { kind: 'p', text: 'Manage outlets, tiers and visitor numbers. Pin checks an outlet\'s RSS feed first. Block stops RSS, web and news scans from collecting that outlet, but some social scans do not check it yet.' },
       { kind: 'h3', text: 'Other tabs' },
       { kind: 'list', items: [
-        'Dashboard: totals, reach, sentiment and top outlets. It hides likely noise by default, so totals can differ from the Feed.',
+        'Dashboard: totals, reach, sentiment and top outlets, with a comparison against the same number of days immediately before the selected dates. It hides likely noise by default, so totals can differ from the Feed.',
         'PR Report: choose Full Report or Simple List, export to Excel, CSV or PDF, or create a Live Feed Link that gives the client a page of approved coverage.',
         'Timeline: coverage alongside sales.',
         'Reception: sentiment and review scores for approved coverage.',
