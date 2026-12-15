@@ -71,7 +71,7 @@ function exportPlatformSales(rows: { event: PlatformEvent; joined: SaleWithDetai
     s.product?.game?.client?.name || '', s.product?.name || '',
     s.start_date, s.end_date,
     s.discount_percentage != null ? `${s.discount_percentage}%` : '',
-    s.deadline_date || '', stageLabel(s), s.comment || s.notes || ''
+    s.deadline_date?.slice(0, 10) || '', stageLabel(s), s.comment || s.notes || ''
   ]))
   if (products.length > 0) {
     const sheet = XLSX.utils.aoa_to_sheet([
