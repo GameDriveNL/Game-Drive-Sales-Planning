@@ -117,6 +117,10 @@
       "schedule": "0 */4 * * *"
     },
     {
+      "path": "/api/cron/youtube-views",
+      "schedule": "20 */2 * * *"
+    },
+    {
       "path": "/api/cron/noise-classify",
       "schedule": "*/10 * * * *"
     }

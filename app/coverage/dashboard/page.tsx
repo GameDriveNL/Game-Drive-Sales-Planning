@@ -241,9 +241,16 @@ export default function DashboardPage() {
 
   // ─── Compute stats ──────────────────────────────────────────────────────
 
+  // A YouTube video reaches its views, as in client reports; everything else its stored audience
+  const itemReach = (item: (typeof approved)[number]) => {
+    const meta = (item as { source_metadata?: { views?: unknown } | null }).source_metadata
+    const views = (item as { source_type?: string | null }).source_type === 'youtube' ? Number(meta?.views) || 0 : 0
+    return views || item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0
+  }
+
   const totalCoverage = approved.length
   const totalAudienceReach = useMemo(() =>
-    approved.reduce((sum, item) => sum + (item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0), 0),
+    approved.reduce((sum, item) => sum + itemReach(item), 0),
     [approved]
   )
   const estimatedViews = Math.round(totalAudienceReach * 0.03) // ~3% industry standard multiplier
@@ -344,7 +351,7 @@ export default function DashboardPage() {
   // null hides the comparison: still loading, or there is no earlier period
   const prevCoverage = previousPeriodItems?.length ?? null
   const prevReach = previousPeriodItems
-    ? previousPeriodItems.reduce((sum, i) => sum + (i.monthly_unique_visitors || i.outlet?.monthly_unique_visitors || 0), 0)
+    ? previousPeriodItems.reduce((sum, i) => sum + itemReach(i), 0)
     : null
   const delta = (current: number, prev: number) => {
     // Guard every non-positive / non-finite previous value so we never divide by

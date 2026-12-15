@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { outstandingWishlists, wishlistSeries, type WishlistMovement } from '@/lib/wishlist-summary'
+import { getPrimaryReach } from '@/lib/coverage-metrics'
 
 function getSupabase() {
   return getServerSupabase()
@@ -65,7 +66,7 @@ export async function GET(request: NextRequest) {
     // --- Coverage metrics ---
     const { data: covItems } = await supabase
       .from('coverage_items')
-      .select('id, title, url, publish_date, coverage_type, monthly_unique_visitors, review_score, outlet:outlets(name, tier)')
+      .select('id, title, url, publish_date, coverage_type, source_type, source_metadata, monthly_unique_visitors, review_score, outlet:outlets(name, tier, monthly_unique_visitors)')
       .eq('client_id', clientId)
       .in('approval_status', ['auto_approved', 'manually_approved'])
       .gte('publish_date', fmt(thirtyDaysAgo))
@@ -80,7 +81,13 @@ export async function GET(request: NextRequest) {
 
     for (const item of coverage) {
       const i = item as Record<string, unknown>
-      covReach += Number(i.monthly_unique_visitors || 0)
+      // Same reach as the client report: video views for YouTube, outlet traffic for articles
+      const reachOutlet = i.outlet as { monthly_unique_visitors?: number | null } | null
+      covReach += getPrimaryReach(
+        (i.source_type as string | null) ?? null,
+        (i.source_metadata as Record<string, unknown> | null) ?? null,
+        reachOutlet?.monthly_unique_visitors ?? null,
+      ) || 0
       if (i.review_score) { covReviewSum += Number(i.review_score); covReviewCount++ }
       const outlet = i.outlet as Record<string, unknown> | null
       const tier = String(outlet?.tier || 'D')
