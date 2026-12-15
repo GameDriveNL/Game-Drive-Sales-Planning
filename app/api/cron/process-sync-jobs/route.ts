@@ -198,7 +198,8 @@ async function processSingleJob(job: any): Promise<Record<string, unknown>> {
     // Get dates we haven't processed yet
     const alreadyProcessed = job.dates_processed || 0;
     const remainingDates = datesToSync.slice(alreadyProcessed);
-    const datesToProcess = remainingDates.slice(0, MAX_DATES_PER_RUN);
+    // The returns backfill only updates one small column, so it can take bigger bites (the time budget still applies)
+    const datesToProcess = remainingDates.slice(0, returnsOnly ? MAX_DATES_PER_RUN * 3 : MAX_DATES_PER_RUN);
 
     console.log(`[Cron] Job ${job.id}: Processing ${datesToProcess.length} dates (${alreadyProcessed} done, ${remainingDates.length} remaining)`);
 
