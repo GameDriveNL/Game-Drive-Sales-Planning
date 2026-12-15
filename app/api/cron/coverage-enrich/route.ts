@@ -5,6 +5,7 @@ import { sendDiscordNotification } from '@/lib/discord'
 import { getGeminiConfig } from '@/lib/gemini-config'
 import { inferTerritory } from '@/lib/territory'
 import { verifyCronAuth } from '@/lib/cron-auth'
+import { looksLikeLimit, recordServiceLimit } from '@/lib/service-limits'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -420,6 +421,7 @@ export async function GET(request: NextRequest) {
         // Batch failed — fall back to processing items individually
         const batchErrMsg = batchErr instanceof Error ? batchErr.message : String(batchErr)
         console.warn(`Batch ${batchIdx + 1} failed (${batchErrMsg}), falling back to individual processing`)
+        if (looksLikeLimit(null, batchErrMsg)) await recordServiceLimit('gemini', null, batchErrMsg)
 
         for (let itemIdx = 0; itemIdx < batchEntries.length; itemIdx++) {
           const entry = batchEntries[itemIdx]
@@ -444,6 +446,7 @@ export async function GET(request: NextRequest) {
           } catch (singleErr) {
             const errMsg = singleErr instanceof Error ? singleErr.message : String(singleErr)
             console.error(`Enrichment error for item ${entry.item.id}:`, errMsg)
+            if (looksLikeLimit(null, errMsg)) await recordServiceLimit('gemini', null, errMsg)
             errorDetails.push(`${String(entry.item.title || '').substring(0, 50)}: ${errMsg.substring(0, 200)}`)
             errors++
           }

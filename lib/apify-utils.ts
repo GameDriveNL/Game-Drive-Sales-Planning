@@ -8,6 +8,9 @@ interface ApifyUsageInfo {
   hasCredits: boolean
   remainingUsd: number | null
   error: string | null
+  // Set when the check worked, so a warning can say how much of the month is used
+  limitUsd?: number
+  spentUsd?: number
 }
 
 interface DailyBudgetInfo {
@@ -202,7 +205,9 @@ export async function checkApifyCredits(apiKey: string, threshold = 2.0): Promis
     return {
       hasCredits: remaining > threshold,
       remainingUsd: Math.round(remaining * 100) / 100,
-      error: null
+      error: null,
+      limitUsd: limitUsd,
+      spentUsd: spentUsd,
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

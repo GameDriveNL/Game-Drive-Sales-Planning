@@ -57,6 +57,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'sync-health': p('api_settings', 'api_settings', 'unrestricted'),
   'usage': p('api_settings', 'api_settings', 'unrestricted'),
   'database-usage': p('any', 'superadmin', 'shared'), // size only, shown to everyone as a warning banner
+  'service-usage': p('api_settings', 'superadmin', 'shared'), // Apify, Tavily, Gemini and YouTube credit warnings, read only
   'steam-sync': p('api_settings', 'api_settings', 'client'),
   'playstation-sync': p('api_settings', 'api_settings', 'client'),
   'product-matching': p('api_settings', 'api_settings', 'client'),

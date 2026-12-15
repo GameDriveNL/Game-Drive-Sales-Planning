@@ -20,6 +20,17 @@
   color: #991b1b;
 }
 
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.link {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .close {
   border: none;
   background: transparent;

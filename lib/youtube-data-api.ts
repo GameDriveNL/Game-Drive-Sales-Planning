@@ -1,3 +1,4 @@
+import { looksLikeLimit, recordServiceLimit } from '@/lib/service-limits'
 /**
  * YouTube Data API v3 wrapper.
  *
@@ -108,6 +109,7 @@ export async function searchVideos(
     if (!res.ok) {
       const txt = await res.text()
       console.warn(`[yt-data-api] HTTP ${res.status} for "${opts.query}":`, txt.substring(0, 200))
+      if (looksLikeLimit(res.status, txt)) await recordServiceLimit('youtube', res.status, txt)
       return { items: [], nextPageToken: null }
     }
     const data = await res.json() as {
