@@ -347,24 +347,24 @@ export default function ImportSalesModal({
     createdProductIds.forEach((productId, productName) => {
       map.set(productName.toLowerCase(), productId)
     })
+    // Weakest first, so a later line wins: the bare game name means the base
+    // game, then aliases, then a product's own name always beats both.
+    const isBase = (p: (typeof filteredProducts)[number]) => String((p as { product_type?: string }).product_type || '').toLowerCase() === 'base'
     filteredProducts.forEach(p => {
-      // Multiple ways to match product
+      if (!p.game) return
+      const key = p.game.name.toLowerCase()
+      if (isBase(p) || !map.has(key)) map.set(key, p.id)
+    })
+    filteredProducts.forEach(p => {
+      if (p.game) map.set(`${p.game.name} - ${p.name}`.toLowerCase(), p.id)
+      p.product_aliases?.forEach(alias => {
+        if (alias.trim()) map.set(alias.trim().toLowerCase(), p.id)
+      })
+    })
+    filteredProducts.forEach(p => {
       map.set(p.name.toLowerCase(), p.id)
       map.set(p.id.toLowerCase(), p.id)
-      if (p.steam_product_id) {
-        map.set(p.steam_product_id.toLowerCase(), p.id)
-      }
-      // Also try "Game - Product" format
-      if (p.game) {
-        map.set(`${p.game.name} - ${p.name}`.toLowerCase(), p.id)
-        map.set(`${p.game.name}`.toLowerCase(), p.id) // Just game name for base products
-      }
-      // Match against product aliases
-      if (p.product_aliases && p.product_aliases.length > 0) {
-        p.product_aliases.forEach(alias => {
-          if (alias.trim()) map.set(alias.trim().toLowerCase(), p.id)
-        })
-      }
+      if (p.steam_product_id) map.set(p.steam_product_id.toLowerCase(), p.id)
     })
     return map
   }, [filteredProducts, createdProductIds])
