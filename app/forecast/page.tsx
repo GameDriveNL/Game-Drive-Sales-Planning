@@ -476,7 +476,8 @@ export default function ForecastPage() {
             </div>
 
             {/* Wishlist history */}
-            {forecastData?.wishlist_history.some(point => point.total > 0) && (
+            {/* Hidden while the count itself is unknown: the line would only be the movement since our data began */}
+            {forecastData && forecastData.current_wishlists > 0 && (
               <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
                 <div style={{ fontSize: '14px', fontWeight: 600, color: '#1e293b', marginBottom: '4px' }}>Wishlist growth history</div>
                 <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '12px' }}>
