@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { AnnotationListCard, ComparisonCard, GameBreakdownCard, WishlistGraphCard, compareRange, comparisonRows, eventRows, extrasHtml, type CompareMode, type Comparison, type GameBreakdownRow } from './ReportExtras'
+import { ConsoleSalesCard, type UploadedPlatform, AnnotationListCard, ComparisonCard, GameBreakdownCard, WishlistGraphCard, compareRange, comparisonRows, eventRows, extrasHtml, type CompareMode, type Comparison, type GameBreakdownRow } from './ReportExtras'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../components/DateRangeControl'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
@@ -64,6 +64,7 @@ interface WishlistData {
 
 interface EventAnnotation { id: string; game_id: string; event_type: string; event_date: string; outlet_or_source: string | null; notes: string | null; platform?: string | null }
 interface ReportData {
+  uploaded_platforms?: UploadedPlatform[]
   sales?: SalesData; coverage?: CoverageData; social?: SocialData; wishlist?: WishlistData
   annotations: Annotation[]; eventAnnotations?: EventAnnotation[]; games_breakdown?: GameBreakdownRow[]; client: { id: string; name: string } | null
   game?: { id: string; name: string } | null
@@ -1294,6 +1295,8 @@ ${social && social.total_posts > 0 ? `
                   ))}
                 </div>
               </div>
+
+              <ConsoleSalesCard uploaded={reportData.uploaded_platforms} revenue={sales.platform_revenue} units={sales.platform_units} />
 
               {/* Units by platform */}
               {sales.platform_units.length > 0 && (

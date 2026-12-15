@@ -130,6 +130,53 @@ export function ComparisonCard({ current, comparison, loading, error }: {
   )
 }
 
+export interface UploadedPlatform {
+  platform: string
+  first_date: string
+  last_date: string
+}
+
+const CONSOLES: { label: string; match: RegExp }[] = [
+  { label: 'PlayStation', match: /playstation|^ps/i },
+  { label: 'Nintendo', match: /nintendo|switch/i },
+  { label: 'Xbox', match: /xbox|microsoft/i },
+]
+
+/** Says which console sales are in the report, and why one is not. For the team: it is left out of exports. */
+export function ConsoleSalesCard({ uploaded, revenue, units }: {
+  uploaded?: UploadedPlatform[]
+  revenue: { name: string; value: number }[]
+  units: { name: string; value: number }[]
+}) {
+  if (!uploaded) return null
+  const sum = (rows: { name: string; value: number }[], match: RegExp) => rows.filter(r => match.test(r.name)).reduce((t, r) => t + (Number(r.value) || 0), 0)
+  return (
+    <div style={card}>
+      <div style={title}>Console sales</div>
+      {CONSOLES.map(c => {
+        const files = uploaded.filter(u => c.match.test(u.platform))
+        const last = files.map(u => u.last_date).sort().pop()
+        const inReport = revenue.some(r => c.match.test(r.name))
+        return (
+          <div key={c.label} style={{ display: 'flex', gap: '12px', padding: '6px 0', fontSize: '13px', borderBottom: '1px solid #f1f5f9' }}>
+            <span style={{ width: '96px', flexShrink: 0, fontWeight: 600, color: '#1e293b' }}>{c.label}</span>
+            <span style={{ color: inReport ? '#15803d' : '#64748b' }}>
+              {inReport
+                ? `Included: ${money(sum(revenue, c.match))} and ${count(sum(units, c.match))} units. Uploaded up to ${day(last || '')}.`
+                : last
+                  ? `Nothing in this report. The newest upload goes up to ${day(last)}.`
+                  : 'Nothing uploaded yet for this client.'}
+            </span>
+          </div>
+        )
+      })}
+      <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '10px' }}>
+        To add console sales, upload the file in <a href="/analytics" style={{ color: '#2563eb' }}>Analytics</a> with Import CSV. This box is not included in exports or share links.
+      </div>
+    </div>
+  )
+}
+
 export function GameBreakdownCard({ rows }: { rows: GameBreakdownRow[] }) {
   if (rows.length === 0) return null
   return (

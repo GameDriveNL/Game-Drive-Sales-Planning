@@ -707,6 +707,15 @@ export async function GET(request: NextRequest) {
       }
     })
 
+    // Up to which day each console has uploaded sales, so the builder can say why one is missing
+    if (!section) {
+      tasks.push(async () => {
+        const { data, error } = await supabase.rpc('get_client_uploaded_platforms', { p_client_id: clientId })
+        if (error) { console.error('uploaded platforms failed:', error.message); return }
+        result.uploaded_platforms = data || []
+      })
+    }
+
     // For an All Games report: which games the client has, and which app each product sells under
     let perGame: { games: { id: string; name: string; steam_app_id: string | null }[]; appIds: Record<string, string | null> } | null = null
     if (!gameId && !section) {
