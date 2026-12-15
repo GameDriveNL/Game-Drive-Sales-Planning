@@ -160,7 +160,7 @@ const SECTIONS: Section[] = [
         'Apify Integrations: optional paid scraping, mainly TikTok, with daily limits and a budget. Creator Watch is also here: follow chosen YouTube creators, including videos without the game name in the title.',
       ]},
       { kind: 'h3', text: 'Keywords' },
-      { kind: 'p', text: 'Whitelist words are the search terms (any one can match). Blacklist words hide or block unwanted results. Choose blacklist words carefully, because one can block results for other games too. When PR tracking is switched on for a game, keywords for its name and common variants are created for you.' },
+      { kind: 'p', text: 'Whitelist words are the search terms (any one can match). Blacklist words hide or block unwanted results. A blacklist word attached to a game also stops matching creator videos from being added and matching items from being auto approved, which helps when another game has a similar name. Choose blacklist words carefully, because one can block results for other games too. When PR tracking is switched on for a game, keywords for its name and common variants are created for you.' },
       { kind: 'h3', text: 'Outlets' },
       { kind: 'p', text: 'Manage outlets, tiers and visitor numbers. Pin checks an outlet\'s RSS feed first. Block stops RSS, web and news scans from collecting that outlet, but some social scans do not check it yet.' },
       { kind: 'h3', text: 'Other tabs' },

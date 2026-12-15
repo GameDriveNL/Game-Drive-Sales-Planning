@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { matchesGameBlacklist } from '@/lib/coverage-confidence'
 import { getServerSupabase } from '@/lib/supabase'
 import { GoogleGenAI } from '@google/genai'
 import { sendDiscordNotification } from '@/lib/discord'
@@ -200,6 +201,13 @@ async function applyScoreResult(
     if (score >= 80) approvalStatus = 'auto_approved'
     else if (score < 30) approvalStatus = 'rejected'
     else approvalStatus = 'pending_review'
+    // A blacklist word set for this game wins over the score: a different game
+    // with a near identical name scores very high
+    if (approvalStatus !== 'rejected') {
+      const meta = (item.source_metadata || {}) as Record<string, unknown>
+      const text = [item.title, item.url, meta.description_snippet, meta.description].filter(Boolean).join(' ')
+      if (await matchesGameBlacklist(supabase, item.game_id as string | null, text)) approvalStatus = 'rejected'
+    }
   }
 
   const isAiGenerated = parsed.is_ai_generated === true

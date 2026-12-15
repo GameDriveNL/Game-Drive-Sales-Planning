@@ -169,3 +169,34 @@ export async function getCreatorStanding(
   const rejected = await has(['rejected'])
   return rejected === false ? 'trust' : 'review'
 }
+
+const words = (s: string) => s.toLowerCase().replace(/[\s!-\/:-@[-`{-~‐-‧]+/g, ' ').trim()
+
+/**
+ * True when the text contains one of the blacklist words set for this game in
+ * PR Coverage > Keywords. Punctuation is ignored, so "Beach Invasion 1915" also
+ * catches "Beach Invasion: 1915" and "Beach Invasion 1915-Gallipoli".
+ *
+ * Only words attached to the game are read here. The global list (hack, crack,
+ * cheats and so on) is too broad to run against full video descriptions.
+ */
+export async function matchesGameBlacklist(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  gameId: string | null | undefined,
+  text: string,
+): Promise<boolean> {
+  if (!gameId) return false
+  const { data } = await supabase
+    .from('coverage_keywords')
+    .select('keyword')
+    .eq('game_id', gameId)
+    .eq('keyword_type', 'blacklist')
+    .eq('is_active', true)
+  if (!data?.length) return false
+  const haystack = ` ${words(text)} `
+  return (data as Array<{ keyword: string }>).some(k => {
+    const needle = words(k.keyword)
+    return needle.length > 0 && haystack.includes(` ${needle} `)
+  })
+}

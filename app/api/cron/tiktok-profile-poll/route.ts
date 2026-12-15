@@ -26,7 +26,7 @@ import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { stalkTikTokUser, classifyTier } from '@/lib/tiktok-stalk'
-import { scoreConfidence, getCreatorStanding, type CreatorStanding } from '@/lib/coverage-confidence'
+import { scoreConfidence, getCreatorStanding, matchesGameBlacklist, type CreatorStanding } from '@/lib/coverage-confidence'
 import { detectNoise } from '@/lib/noise-detector'
 
 export const dynamic = 'force-dynamic'
@@ -218,6 +218,7 @@ export async function GET(request: NextRequest) {
           }
           const standing = standings.get(standingKey)
           if (standing === 'skip') continue
+          if (await matchesGameBlacklist(supabase, gameId, v.description || '')) continue
           const approvalStatus = standing === 'review' ? 'pending_review' as const : conf.approvalStatus
           const noise = detectNoise({
             title: v.description, description: v.description,

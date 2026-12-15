@@ -31,7 +31,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
 import { detectOutletCountry } from '@/lib/outlet-country'
-import { scoreConfidence, getCreatorStanding, type CreatorStanding } from '@/lib/coverage-confidence'
+import { scoreConfidence, getCreatorStanding, matchesGameBlacklist, type CreatorStanding } from '@/lib/coverage-confidence'
 import { recordScannerError } from '@/lib/scanner-errors'
 import { detectNoise } from '@/lib/noise-detector'
 import { findExistingUrls } from '@/lib/existing-urls'
@@ -274,6 +274,7 @@ export async function GET(request: NextRequest) {
           }
           const standing = standings.get(standingKey)
           if (standing === 'skip') continue
+          if (await matchesGameBlacklist(supabase, gameId, text)) continue
           knownUrls.add(watchUrl)
           // Classify item-level noise patterns (fan crossover, sequel
           // speculation, music remix, etc.) — stored as a tag array on
