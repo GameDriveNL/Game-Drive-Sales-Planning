@@ -47,7 +47,7 @@ const SECTIONS: Section[] = [
         'Planning: campaign planning timeline. A campaign shows the sales, platform sale events and annotations that fall in its dates (choose a game to narrow them down). Click × to take one out of the campaign; the sale or event itself is not deleted',
         'Forecast: launch revenue forecast from a game\'s Steam wishlists, with its actual first 90 days of sales drawn on top where our sales data goes back to launch. You can switch the price and results between USD and EUR',
         'Social Baseline: YouTube CSV analytics',
-        'Steam Tags, Banner Preview, Social Tools: store page and social helpers',
+        'Steam Tags, Banner Preview, Social Tools: store page and social helpers. In Banner Preview you can add your own preview sizes under each platform (saved to your account), or open Steam store preview to see your capsule next to competitors by App ID',
         'Feedback: report bugs and ideas',
         'Manual: this page',
         'Settings: client and system API keys, clients, platforms, product matching, and users (superadmin only)',
@@ -114,6 +114,7 @@ const SECTIONS: Section[] = [
         'Save Layout keeps your changes on your account, so they follow you to other computers. Cancel discards them.',
         'The Steam Wishlists and Proposition Comparison sections further down are fixed and are not part of the builder.',
       ]},
+      { kind: 'p', text: 'On the revenue per product pie chart, untick the products you do not want to compare. The percentages are worked out over the products that stay ticked. Select all brings them back.' },
 
       { kind: 'h3', text: 'Wishlists & Demo page' },
       { kind: 'p', text: 'Click "Wishlists & Demo" at the top of Analytics. It has three tabs: Wishlists, Bundles, and Demo. Pick the client and game at the top of the page.' },

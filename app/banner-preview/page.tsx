@@ -2,6 +2,8 @@
 
 import { useState, useRef, useCallback } from 'react'
 import { Sidebar } from '../components/Sidebar'
+import CustomSizes from './CustomSizes'
+import SteamStorePreview from './SteamStorePreview'
 
 // ─── Platform definitions ─────────────────────────────────────────────────────
 
@@ -13,6 +15,9 @@ const PLATFORMS = [
 ] as const
 
 type PlatformId = typeof PLATFORMS[number]['id']
+type TabId = PlatformId | 'steam-store'
+
+const TABS: { id: TabId; label: string }[] = [...PLATFORMS, { id: 'steam-store', label: 'Steam store preview' }]
 
 // ─── Steam Mockup ─────────────────────────────────────────────────────────────
 
@@ -253,7 +258,7 @@ function NintendoMockup({ imgSrc }: { imgSrc: string }) {
 export default function BannerPreviewPage() {
   const [imgSrc, setImgSrc] = useState('')
   const [urlInput, setUrlInput] = useState('')
-  const [activePlatform, setActivePlatform] = useState<PlatformId>('steam')
+  const [activePlatform, setActivePlatform] = useState<TabId>('steam')
   const [imgError, setImgError] = useState(false)
   const [dragging, setDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -368,7 +373,7 @@ export default function BannerPreviewPage() {
 
         {/* Platform tabs */}
         <div style={{ display: 'flex', gap: '0', marginBottom: '24px', borderBottom: '2px solid #e2e8f0' }}>
-          {PLATFORMS.map(p => {
+          {TABS.map(p => {
             const active = p.id === activePlatform
             return (
               <button
@@ -388,13 +393,23 @@ export default function BannerPreviewPage() {
           })}
         </div>
 
+        {/* Kept mounted so added competitors survive switching tabs */}
+        <div style={{ display: activePlatform === 'steam-store' ? 'block' : 'none', backgroundColor: 'white', borderRadius: '12px', padding: '28px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
+          <SteamStorePreview imgSrc={displaySrc} />
+        </div>
+
         {/* Mockup area */}
-        <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '28px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
+        <div style={{ display: activePlatform === 'steam-store' ? 'none' : 'block', backgroundColor: 'white', borderRadius: '12px', padding: '28px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
           {activePlatform === 'steam' && <SteamMockup imgSrc={displaySrc} />}
           {activePlatform === 'playstation' && <PlayStationMockup imgSrc={displaySrc} />}
           {activePlatform === 'xbox' && <XboxMockup imgSrc={displaySrc} />}
           {activePlatform === 'nintendo' && <NintendoMockup imgSrc={displaySrc} />}
         </div>
+
+        {activePlatform !== 'steam-store' && (
+          <CustomSizes imgSrc={displaySrc} platforms={PLATFORMS} activePlatform={activePlatform}
+            onPlatformChange={id => setActivePlatform(id as PlatformId)} />
+        )}
 
         {/* Tips */}
         <div style={{ marginTop: '20px', padding: '16px 20px', backgroundColor: '#eff6ff', borderRadius: '10px', fontSize: '12px', color: '#3b82f6', lineHeight: 1.6 }}>

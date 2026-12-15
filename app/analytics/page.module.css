@@ -560,7 +560,9 @@
 .chartsGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  grid-auto-rows: 350px;
+  /* Rows size to their widgets; charts set their own fixed height below so
+     text-only cards (Sale Performance) are not stretched to chart height. */
+  grid-auto-rows: auto;
   grid-auto-flow: dense;
   gap: 16px;
   margin-bottom: 16px;
@@ -580,6 +582,20 @@
 /* Widget height classes */
 .tallWidget {
   grid-row: span 2;
+}
+
+.chartsGrid > .widgetWrapper {
+  height: 350px;
+}
+
+.chartsGrid > .tallWidget {
+  height: 716px;
+}
+
+.chartsGrid > .autoHeightWidget {
+  height: auto;
+  grid-row: auto;
+  align-self: start;
 }
 
 .statCard {
@@ -789,6 +805,120 @@
 .pieSlice:hover {
   transform: scale(1.05);
   filter: brightness(1.1);
+}
+
+.pieHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pieActions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pieActions button {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pieActions button:hover:not(:disabled) {
+  border-color: #b8232f;
+  color: #b8232f;
+}
+
+.pieActions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pieBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+.pieBody .pieChart {
+  flex: 1 1 45%;
+  min-width: 0;
+  align-items: center;
+  padding: 0;
+}
+
+.pieEmpty {
+  font-size: 13px;
+  color: #94a3b8;
+  text-align: center;
+  align-self: center;
+  padding: 0 8px;
+}
+
+.pieLegend {
+  flex: 1 1 55%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.pieLegendHint {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.pieLegendItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+
+.pieLegendItem:hover {
+  background: #f8fafc;
+}
+
+.pieLegendItem input {
+  width: 14px;
+  height: 14px;
+  margin: 1px 0 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.pieLegendItemOff {
+  opacity: 0.45;
+}
+
+.pieLegendText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pieLegendName {
+  color: #64748b;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.pieLegendValue {
+  color: #1e293b;
+  font-weight: 600;
 }
 
 /* World Map Heatmap */

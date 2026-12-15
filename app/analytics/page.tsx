@@ -73,7 +73,12 @@ export default function AnalyticsPage() {
   const [selectedRegion, setSelectedRegion] = useState<string>('all')
   const chartNotes = useChartAnnotations(selectedClient, { product: selectedProduct })
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all')
-  const [hoveredPieSlice, setHoveredPieSlice] = useState<number | null>(null)
+  const [hoveredPieSlice, setHoveredPieSlice] = useState<{ widgetId: string; name: string } | null>(null)
+  // Products switched off in each pie widget, by widget id
+  const [pieHidden, setPieHidden] = useState<Record<string, Set<string>>>({})
+  useEffect(() => {
+    setPieHidden({})
+  }, [selectedClient])
   const [hoveredLinePoint, setHoveredLinePoint] = useState<{ index: number; x: number; y: number } | null>(null)
   const [editingWidget, setEditingWidget] = useState<DashboardWidget | null>(null)
   const [products, setProducts] = useState<string[]>([])
@@ -1613,102 +1618,7 @@ export default function AnalyticsPage() {
 
     // Pie chart rendering (within chart widget)
     if (chartType === 'pie' || chartType === 'donut') {
-      const isDonut = chartType === 'donut'
-      const pieColors = [
-        '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b',
-        '#10b981', '#06b6d4', '#6366f1', '#f43f5e',
-        '#14b8a6', '#a855f7', '#f97316', '#22c55e'
-      ]
-
-      if (productRevenueData.length === 0) {
-        return (
-          <div className={styles.chartCard}>
-            <h3 className={styles.chartTitle}>{widget.title}</h3>
-            <div className={styles.noChartData}>No product revenue data available</div>
-          </div>
-        )
-      }
-
-      const totalValue = productRevenueData.reduce((sum, s) => sum + s.value, 0)
-      const centerX = 200
-      const centerY = 200
-      const outerRadius = 140
-      const innerRadius = isDonut ? 80 : 0
-
-      const polarToCartesian = (cx: number, cy: number, r: number, angle: number) => {
-        const rad = (angle - 90) * Math.PI / 180
-        return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) }
-      }
-
-      let currentAngle = 0
-
-      return (
-        <div className={styles.chartCard}>
-          <h3 className={styles.chartTitle}>{widget.title}</h3>
-          <div className={styles.pieChart}>
-            <svg viewBox="0 0 400 400" style={{ width: '100%', height: '100%' }}>
-              {productRevenueData.map((segment, i) => {
-                const percentage = (segment.value / totalValue) * 100
-                const sliceAngle = (percentage / 100) * 360
-                const endAngle = currentAngle + sliceAngle
-                const color = pieColors[i % pieColors.length]
-                const largeArc = sliceAngle > 180 ? '1' : '0'
-
-                let path: string
-                if (isDonut) {
-                  const outerStart = polarToCartesian(centerX, centerY, outerRadius, endAngle)
-                  const outerEnd = polarToCartesian(centerX, centerY, outerRadius, currentAngle)
-                  const innerStart = polarToCartesian(centerX, centerY, innerRadius, currentAngle)
-                  const innerEnd = polarToCartesian(centerX, centerY, innerRadius, endAngle)
-                  path = `M ${outerStart.x} ${outerStart.y} A ${outerRadius} ${outerRadius} 0 ${largeArc} 0 ${outerEnd.x} ${outerEnd.y} L ${innerStart.x} ${innerStart.y} A ${innerRadius} ${innerRadius} 0 ${largeArc} 1 ${innerEnd.x} ${innerEnd.y} Z`
-                } else {
-                  const start = polarToCartesian(centerX, centerY, outerRadius, endAngle)
-                  const end = polarToCartesian(centerX, centerY, outerRadius, currentAngle)
-                  path = `M ${centerX} ${centerY} L ${start.x} ${start.y} A ${outerRadius} ${outerRadius} 0 ${largeArc} 0 ${end.x} ${end.y} Z`
-                }
-
-                const slice = (
-                  <path
-                    key={i}
-                    d={path}
-                    fill={color}
-                    className={styles.pieSlice}
-                    onMouseEnter={() => setHoveredPieSlice(i)}
-                    onMouseLeave={() => setHoveredPieSlice(null)}
-                  />
-                )
-                currentAngle = endAngle
-                return slice
-              })}
-              {isDonut && (
-                <text x={centerX} y={centerY} textAnchor="middle" dominantBaseline="central" fontSize="18" fontWeight="700" fill="#1e293b">
-                  {formatCurrency(totalValue)}
-                </text>
-              )}
-            </svg>
-
-            {hoveredPieSlice !== null && (
-              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', backgroundColor: 'white', padding: '12px 16px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', border: '1px solid #e2e8f0', pointerEvents: 'none', zIndex: 10 }}>
-                <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', fontWeight: '500' }}>{productRevenueData[hoveredPieSlice].name}</div>
-                <div style={{ fontSize: '20px', fontWeight: '700', color: '#1e293b' }}>{formatCurrency(productRevenueData[hoveredPieSlice].value)}</div>
-              </div>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', marginTop: '8px', maxHeight: '120px', overflowY: 'auto', flexShrink: 0, padding: '0 16px 8px' }}>
-            {productRevenueData.map((segment, i) => {
-              const percentage = totalValue > 0 ? (segment.value / totalValue) * 100 : 0
-              return (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '14px', height: '14px', backgroundColor: pieColors[i % pieColors.length], borderRadius: '3px', flexShrink: 0 }} />
-                  <span style={{ color: '#64748b', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{segment.name}</span>
-                  <span style={{ color: '#1e293b', fontWeight: '600' }}>{formatCurrency(segment.value)} ({percentage.toFixed(1)}%)</span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )
+      return renderProductPie(widget, chartType === 'donut')
     }
 
     // Horizontal bar chart rendering
@@ -2433,8 +2343,9 @@ export default function AnalyticsPage() {
     )
   }
 
-  // Render pie chart for Revenue by Product
-  const renderRevenuePieChart = (widget: DashboardWidget) => {
+  // Revenue by product as a pie or donut. Products can be switched off in the legend;
+  // percentages are worked out over the ones left on.
+  const renderProductPie = (widget: DashboardWidget, isDonut: boolean) => {
     if (productRevenueData.length === 0) {
       return (
         <div className={styles.chartCard}>
@@ -2444,106 +2355,134 @@ export default function AnalyticsPage() {
       )
     }
 
-    // Color palette for products
     const pieColors = [
       '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b',
       '#10b981', '#06b6d4', '#6366f1', '#f43f5e',
       '#14b8a6', '#a855f7', '#f97316', '#22c55e'
     ]
 
-    const totalValue = productRevenueData.reduce((sum, s) => sum + s.value, 0)
-
-    const polarToCartesian = (centerX: number, centerY: number, radius: number, angleInDegrees: number) => {
-      const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0
-      return {
-        x: centerX + (radius * Math.cos(angleInRadians)),
-        y: centerY + (radius * Math.sin(angleInRadians))
-      }
+    const hidden = pieHidden[widget.id] ?? new Set<string>()
+    const setHidden = (next: Set<string>) => {
+      setHoveredPieSlice(null)
+      setPieHidden(prev => ({ ...prev, [widget.id]: next }))
     }
-
-    const createArc = (x: number, y: number, radius: number, startAngle: number, endAngle: number) => {
-      const start = polarToCartesian(x, y, radius, endAngle)
-      const end = polarToCartesian(x, y, radius, startAngle)
-      const largeArc = endAngle - startAngle <= 180 ? '0' : '1'
-      return `M ${x} ${y} L ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 0 ${end.x} ${end.y} Z`
-    }
+    // Colours follow the full list, so a product keeps its colour when others are switched off
+    const pieProducts = productRevenueData.map((p, i) => ({ ...p, color: pieColors[i % pieColors.length] }))
+    const selected = pieProducts.filter(p => !hidden.has(p.name))
+    // A product with negative revenue (refunds) has no slice
+    const totalValue = selected.reduce((sum, s) => sum + Math.max(s.value, 0), 0)
+    const shareOf = (value: number) => totalValue > 0 ? (Math.max(value, 0) / totalValue) * 100 : 0
 
     const centerX = 200
     const centerY = 200
-    const radius = 140
+    const outerRadius = 140
+    const innerRadius = isDonut ? 80 : 0
+    const polarToCartesian = (r: number, angle: number) => {
+      const rad = (angle - 90) * Math.PI / 180
+      return { x: centerX + r * Math.cos(rad), y: centerY + r * Math.sin(rad) }
+    }
+
     let currentAngle = 0
+    const hovered = hoveredPieSlice?.widgetId === widget.id
+      ? selected.find(p => p.name === hoveredPieSlice.name)
+      : undefined
 
     return (
       <div className={styles.chartCard}>
-        <h3 className={styles.chartTitle}>{widget.title}</h3>
-        <div className={styles.pieChart}>
-          <svg viewBox="0 0 400 400" style={{ width: '100%', height: '100%' }}>
-              {productRevenueData.map((segment, i) => {
-                const percentage = (segment.value / totalValue) * 100
-                const sliceAngle = (percentage / 100) * 360
-                const endAngle = currentAngle + sliceAngle
-                const path = createArc(centerX, centerY, radius, currentAngle, endAngle)
-                const color = pieColors[i % pieColors.length]
+        <div className={styles.pieHeader}>
+          <h3 className={styles.chartTitle}>{widget.title}</h3>
+          {pieProducts.length > 1 && (
+            <div className={styles.pieActions}>
+              <button type="button" onClick={() => setHidden(new Set())} disabled={selected.length === pieProducts.length}>Select all</button>
+              <button type="button" onClick={() => setHidden(new Set(pieProducts.map(p => p.name)))} disabled={selected.length === 0}>Clear</button>
+            </div>
+          )}
+        </div>
+        <div className={styles.pieBody}>
+          <div className={styles.pieChart}>
+            {totalValue > 0 ? (
+              <svg viewBox="0 0 400 400" style={{ width: '100%', height: '100%' }}>
+                {selected.filter(p => p.value > 0).map(segment => {
+                  const sliceAngle = (shareOf(segment.value) / 100) * 360
+                  const startAngle = currentAngle
+                  const endAngle = startAngle + sliceAngle
+                  currentAngle = endAngle
+                  const hover = {
+                    className: styles.pieSlice,
+                    onMouseEnter: () => setHoveredPieSlice({ widgetId: widget.id, name: segment.name }),
+                    onMouseLeave: () => setHoveredPieSlice(null),
+                  }
 
-                const slice = (
-                  <g key={i}>
-                    <path
-                      d={path}
-                      fill={color}
-                      className={styles.pieSlice}
-                      onMouseEnter={() => setHoveredPieSlice(i)}
-                      onMouseLeave={() => setHoveredPieSlice(null)}
-                      style={{ cursor: 'pointer' }}
-                    />
-                  </g>
-                )
+                  // An SVG arc that starts and ends on the same point draws nothing
+                  if (sliceAngle >= 359.99) {
+                    return isDonut
+                      ? <circle key={segment.name} cx={centerX} cy={centerY} r={(outerRadius + innerRadius) / 2} fill="none" stroke={segment.color} strokeWidth={outerRadius - innerRadius} {...hover} />
+                      : <circle key={segment.name} cx={centerX} cy={centerY} r={outerRadius} fill={segment.color} {...hover} />
+                  }
 
-                currentAngle = endAngle
-                return slice
-              })}
-            </svg>
+                  const largeArc = sliceAngle > 180 ? '1' : '0'
+                  const outerStart = polarToCartesian(outerRadius, endAngle)
+                  const outerEnd = polarToCartesian(outerRadius, startAngle)
+                  let path: string
+                  if (isDonut) {
+                    const innerStart = polarToCartesian(innerRadius, startAngle)
+                    const innerEnd = polarToCartesian(innerRadius, endAngle)
+                    path = `M ${outerStart.x} ${outerStart.y} A ${outerRadius} ${outerRadius} 0 ${largeArc} 0 ${outerEnd.x} ${outerEnd.y} L ${innerStart.x} ${innerStart.y} A ${innerRadius} ${innerRadius} 0 ${largeArc} 1 ${innerEnd.x} ${innerEnd.y} Z`
+                  } else {
+                    path = `M ${centerX} ${centerY} L ${outerStart.x} ${outerStart.y} A ${outerRadius} ${outerRadius} 0 ${largeArc} 0 ${outerEnd.x} ${outerEnd.y} Z`
+                  }
+                  return <path key={segment.name} d={path} fill={segment.color} {...hover} />
+                })}
+                {isDonut && (
+                  <text x={centerX} y={centerY} textAnchor="middle" dominantBaseline="central" fontSize="18" fontWeight="700" fill="#1e293b">
+                    {formatCurrency(totalValue)}
+                  </text>
+                )}
+              </svg>
+            ) : (
+              <div className={styles.pieEmpty}>
+                {selected.length === 0 ? 'No products selected. Tick a product to show it.' : 'No revenue for the selected products.'}
+              </div>
+            )}
 
-            {/* Popup tooltip */}
-            {hoveredPieSlice !== null && (
-              <div style={{
-                position: 'absolute',
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%)',
-                backgroundColor: 'white',
-                padding: '12px 16px',
-                borderRadius: '8px',
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-                border: '1px solid #e2e8f0',
-                pointerEvents: 'none',
-                zIndex: 10
-              }}>
-                <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', fontWeight: '500' }}>
-                  {productRevenueData[hoveredPieSlice].name}
-                </div>
-                <div style={{ fontSize: '20px', fontWeight: '700', color: '#1e293b' }}>
-                  {formatCurrency(productRevenueData[hoveredPieSlice].value)}
-                </div>
+            {hovered && (
+              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', backgroundColor: 'white', padding: '12px 16px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', border: '1px solid #e2e8f0', pointerEvents: 'none', zIndex: 10 }}>
+                <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', fontWeight: '500' }}>{hovered.name}</div>
+                <div style={{ fontSize: '20px', fontWeight: '700', color: '#1e293b' }}>{formatCurrency(hovered.value)}</div>
+                <div style={{ fontSize: '12px', color: '#64748b' }}>{shareOf(hovered.value).toFixed(1)}%</div>
               </div>
             )}
           </div>
 
-        {/* Product legend */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', marginTop: '8px', maxHeight: '120px', overflowY: 'auto', flexShrink: 0 }}>
-          {productRevenueData.map((segment, i) => {
-            const percentage = totalValue > 0 ? (segment.value / totalValue) * 100 : 0
-            return (
-              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '14px', height: '14px', backgroundColor: pieColors[i % pieColors.length], borderRadius: '3px', flexShrink: 0 }} />
-                <span style={{ color: '#64748b', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {segment.name}
-                </span>
-                <span style={{ color: '#1e293b', fontWeight: '600' }}>
-                  {formatCurrency(segment.value)} ({percentage.toFixed(1)}%)
-                </span>
-              </div>
-            )
-          })}
+          <div className={styles.pieLegend}>
+            {pieProducts.length > 1 && (
+              <div className={styles.pieLegendHint}>{selected.length} of {pieProducts.length} products shown</div>
+            )}
+            {pieProducts.map(p => {
+              const isOn = !hidden.has(p.name)
+              return (
+                <label key={p.name} className={`${styles.pieLegendItem} ${isOn ? '' : styles.pieLegendItemOff}`} title={p.name}>
+                  <input
+                    type="checkbox"
+                    checked={isOn}
+                    style={{ accentColor: p.color }}
+                    onChange={() => {
+                      const next = new Set(hidden)
+                      if (isOn) next.add(p.name)
+                      else next.delete(p.name)
+                      setHidden(next)
+                    }}
+                  />
+                  <span className={styles.pieLegendText}>
+                    <span className={styles.pieLegendName}>{p.name}</span>
+                    <span className={styles.pieLegendValue}>
+                      {formatCurrency(p.value)}{isOn ? ` (${shareOf(p.value).toFixed(1)}%)` : ''}
+                    </span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
         </div>
       </div>
     )
@@ -3085,7 +3024,7 @@ export default function AnalyticsPage() {
       case 'growth': return renderGrowthWidget(widget)
       case 'growth-line': return renderGrowthLineChart(widget)
       case 'avg-price': return renderAvgPriceWidget(widget)
-      case 'pie': return renderRevenuePieChart(widget)
+      case 'pie': return renderProductPie(widget, false)
       case 'world-map': return renderWorldMapWidget(widget)
       case 'heatmap': return renderHeatmapWidget(widget)
       case 'table': return renderTableWidget(widget)
@@ -3479,7 +3418,7 @@ export default function AnalyticsPage() {
               {widgets.filter(w => w.type !== 'stat' && w.type !== 'wishlist').map(widget => (
                 <div
                   key={widget.id}
-                  className={`${styles.widgetWrapper} ${widget.size.w === 2 ? styles.fullWidthWidget : ''} ${widget.size.h === 2 ? styles.tallWidget : ''} ${isEditMode ? styles.editableWidget : ''} ${draggedWidget === widget.id ? styles.dragging : ''}`}
+                  className={`${styles.widgetWrapper} ${widget.size.w === 2 ? styles.fullWidthWidget : ''} ${widget.size.h === 2 ? styles.tallWidget : ''} ${widget.type === 'sale-comparison' ? styles.autoHeightWidget : ''} ${isEditMode ? styles.editableWidget : ''} ${draggedWidget === widget.id ? styles.dragging : ''}`}
                   draggable={isEditMode}
                   onDragStart={() => handleDragStart(widget.id)}
                   onDragEnd={handleDragEnd}
