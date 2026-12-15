@@ -5,8 +5,9 @@ import { CSS } from '@dnd-kit/utilities'
 import { format, parseISO, addDays, differenceInDays } from 'date-fns'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { SaleWithDetails } from '@/lib/types'
-import { computeSaleTemporalStatus, getTemporalStatusLabel, getTemporalStatusColor } from '@/lib/dateUtils'
+import { computeSaleTemporalStatus } from '@/lib/dateUtils'
 import { isDenied } from '@/lib/sale-stage'
+import { SaleStageIcon, type SaleIconKind } from './SaleStageIcon'
 import styles from './SaleBlock.module.css'
 
 interface SaleBlockProps {
@@ -99,19 +100,22 @@ export default function SaleBlock({
 
   // Compute temporal status based on current date (not stored status)
   const temporalStatus = computeSaleTemporalStatus(sale.start_date, sale.end_date)
-  const temporalStatusLabel = getTemporalStatusLabel(temporalStatus)
-  const temporalStatusColor = getTemporalStatusColor(temporalStatus)
 
   // Submission state, from the Submitted?/Confirmed? checkboxes or the status field.
   // Not shown once a sale has ended.
-  const submission = sale.is_confirmed || sale.status === 'confirmed'
-    ? { label: 'Approved', color: '#15803d' }
+  const stage: SaleIconKind = sale.is_confirmed || sale.status === 'confirmed'
+    ? 'approved'
     : sale.is_submitted || sale.status === 'submitted'
-      ? { label: 'Submitted', color: '#b45309' }
-      : { label: 'Drafted', color: '#64748b' }
-  const workflowBadge = denied
-    ? { label: 'Denied', color: '#991b1b' }
-    : temporalStatus === 'ended' ? undefined : submission
+      ? 'submitted'
+      : 'drafted'
+  // A running sale gets the play icon. If it was never marked approved, its stage stays visible next to it.
+  const icons: SaleIconKind[] = denied
+    ? ['denied']
+    : temporalStatus === 'ended'
+      ? []
+      : temporalStatus === 'live'
+        ? (stage === 'approved' || sale.status === 'live' ? ['live'] : ['live', stage])
+        : [stage]
 
   const handleClick = (e: React.MouseEvent) => {
     // Only trigger if not dragging/resizing and click target is not a button or handle
@@ -290,34 +294,21 @@ export default function SaleBlock({
           {...listeners}
           {...attributes}
         >
+          {/* First in the block, so the stage stays visible however short the sale is */}
+          {icons.map(kind => (
+            <SaleStageIcon
+              key={kind}
+              kind={kind}
+              title={kind === 'denied' && deniedReason ? `Denied: ${deniedReason}` : undefined}
+            />
+          ))}
+
           <span className={styles.saleName}>
             {exceedsMaxDays && <span className={styles.maxDaysWarningIcon}>⚠️</span>}
             {displayName}{deniedReason ? ` (${deniedReason})` : ''}
           </span>
 
           {discountText && <span className={styles.discountBadge}>{discountText}</span>}
-
-          {/* Upcoming and Ended are clear from the block's position; only Live is called out */}
-          {temporalStatus === 'live' && !denied && (
-            <span
-              className={styles.statusBadge}
-              style={{ backgroundColor: temporalStatusColor }}
-              title={`Sale dates: ${sale.start_date} to ${sale.end_date}`}
-            >
-              {temporalStatusLabel}
-            </span>
-          )}
-
-          {/* Shortened to one letter on short blocks, so it never pushes the discount out of view */}
-          {workflowBadge && (
-            <span
-              className={styles.statusBadge}
-              style={{ backgroundColor: workflowBadge.color }}
-              title={denied ? `Denied${deniedReason ? `: ${deniedReason}` : ''}` : `${workflowBadge.label}. Set with Submitted? and Confirmed? on the sale`}
-            >
-              {displayWidth < 140 ? workflowBadge.label.charAt(0) : workflowBadge.label}
-            </span>
-          )}
         </div>
         
         <div className={styles.actions}>

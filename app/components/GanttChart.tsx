@@ -8,6 +8,7 @@ import { validateSale } from '@/lib/validation'
 import { isDenied } from '@/lib/sale-stage'
 import { normalizeToLocalDate, clampDayOffset, calculateCooldownEnd } from '@/lib/dateUtils'
 import SaleBlock from './SaleBlock'
+import { SaleStageLegend } from './SaleStageIcon'
 import styles from './GanttChart.module.css'
 
 // Extended prefill type for direct paste support
@@ -1857,6 +1858,8 @@ export default function GanttChart(props: GanttChartProps) {
           <span className={styles.loadingIndicator}>Loading...</span>
         )}
       </div>
+
+      <SaleStageLegend />
       
       <div 
         className={`${styles.scrollGrabBar} ${isGrabbing ? styles.grabbing : ''}`}
