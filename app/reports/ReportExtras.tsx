@@ -215,7 +215,8 @@ export function AnnotationListCard({ events }: { events: ReportEvent[] }) {
   if (events.length === 0) return null
   return (
     <div style={card}>
-      <div style={title}>Annotations in this period</div>
+      <div style={title}>Annotations in this period{events.length > 12 ? ` (${events.length})` : ''}</div>
+      <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
       {sortedEvents(events).map(e => (
         <div key={e.id} style={{ display: 'flex', gap: '14px', padding: '7px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}>
           <span style={{ width: '92px', flexShrink: 0, color: '#64748b' }}>{day(String(e.event_date))}</span>
@@ -225,6 +226,7 @@ export function AnnotationListCard({ events }: { events: ReportEvent[] }) {
           </span>
         </div>
       ))}
+      </div>
     </div>
   )
 }

@@ -242,7 +242,7 @@ export function AnnotationPanel({ clientId, state }: { clientId: string; state: 
       )}
 
       {shown.length > 0 && (
-        <ul className={styles.list}>
+        <ul className={expanded ? `${styles.list} ${styles.listAll}` : styles.list}>
           {shown.map(a => {
             const type = annotationType(a.annotation_type)
             return (
@@ -294,6 +294,8 @@ export function AnnotationMarkers({ annotations, x, top, bottom, size = 5 }: {
   // One marker per date, listing everything noted that day
   const byDate = new Map<string, ChartAnnotation[]>()
   for (const a of annotations) byDate.set(a.event_date, [...(byDate.get(a.event_date) || []), a])
+  // Over years of history a line per day would cover the chart: keep only the diamonds
+  const onChart = Array.from(byDate.keys()).filter(date => x(date) !== null).length
 
   return (
     <>
@@ -305,7 +307,7 @@ export function AnnotationMarkers({ annotations, x, top, bottom, size = 5 }: {
         return (
           <g key={date} style={{ cursor: 'help' }}>
             <title>{`${format(normalizeToLocalDate(date), 'MMM d, yyyy')}\n${text}`}</title>
-            <line x1={at} y1={top} x2={at} y2={bottom} stroke={color} strokeWidth="1.5" strokeDasharray="4 3" />
+            {onChart <= 25 && <line x1={at} y1={top} x2={at} y2={bottom} stroke={color} strokeWidth="1.5" strokeDasharray="4 3" />}
             <path d={`M ${at} ${top - size} L ${at + size} ${top} L ${at} ${top + size} L ${at - size} ${top} Z`} fill={color} />
           </g>
         )

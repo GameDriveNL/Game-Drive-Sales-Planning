@@ -84,6 +84,12 @@
   list-style: none;
 }
 
+.listAll {
+  max-height: 340px;
+  overflow-y: auto;
+  align-content: flex-start;
+}
+
 .list li {
   display: flex;
   align-items: center;
