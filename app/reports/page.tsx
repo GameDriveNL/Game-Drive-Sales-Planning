@@ -688,7 +688,7 @@ ${social && social.total_posts > 0 ? `
       }
 
       // --- PR Coverage slide ---
-      if (sections.pr_coverage && reportData.coverage) {
+      if (sections.pr_coverage && reportData.coverage && !(hideZero && !reportData.coverage.total_pieces)) {
         const c = reportData.coverage
         const slide = pptx.addSlide()
         slide.addText('PR Coverage', { x: 0.8, y: 0.3, w: 8.4, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: 'Arial' })
