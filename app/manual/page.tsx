@@ -62,7 +62,7 @@ const SECTIONS: Section[] = [
     blocks: [
       { kind: 'p', text: 'The main planning tool. Each row is a product on a platform. Coloured blocks are scheduled sales. Striped blocks are cooldown periods (platform rules force gaps between sales).' },
       { kind: 'list', items: [
-        'Each sale shows its discount on the block. Live sales are marked Live.',
+        'Each sale shows its discount on the block, with a small icon for where it stands: a pencil for Drafted, a paper plane for Submitted, a tick for Approved, a play button for Live and a cross for Denied. A sale that is running but only Submitted shows the play button and the paper plane together. The legend above the chart repeats this.',
         'If a platform turns a sale down, open the sale, set Status to Denied and write the reason. It stays on the timeline crossed out, frees up its dates, and is left out of totals and analysis.',
         'When importing a CSV, a Status column is read too (for example Approved, Submitted or Denied).',
         'Export follows your filters and starts from the dates on screen. You can change the dates and include platform sale events.',
@@ -200,6 +200,7 @@ const SECTIONS: Section[] = [
       { kind: 'p', text: 'Annotations mark what happened on a date (a launch, a trailer, a sale, a spike) so it shows on the Dashboard chart, the Analytics charts and in Reports. Add them from the yellow Annotations box.' },
       { kind: 'list', items: [
         'Game and Platform say what the annotation is about. Leave them on All if it applies to everything.',
+        'The old annotations sheet (about 870 notes for 11 clients, back to 2015) has been imported. Show all lists every note for the client in a scrolling box. On a chart with a lot of notes only the diamonds are drawn, without the dashed lines.',
         'Influencer or outlet is optional. If you fill it in, the PR button shows that creator or outlet\'s coverage around the date.',
         'The PR button on any annotation shows the approved PR coverage from a week before to two weeks after it.',
         'Find sales spikes lists days in the last 90 with at least 2.5 times the usual revenue and no annotation yet, with any PR coverage from the days before. Click Add as annotation to keep one.',
@@ -219,6 +220,8 @@ const SECTIONS: Section[] = [
         'Click Export Report, untick any sections you do not want, then choose PDF (Print) or PowerPoint. Numbers and sections that are zero are left out unless you untick that option.',
       ]},
       { kind: 'p', text: 'Once a report is open, Compare with puts it next to the period before, the same dates last year, or any other dates, with the change in numbers and in percent. A report for All Games also has a Per game table. Annotations from the period are marked on the revenue and wishlist graphs and listed underneath.' },
+      { kind: 'p', text: 'PlayStation, Xbox and Nintendo sales are in the report whenever the uploaded file covers the dates (upload them with Import CSV in Analytics). The Console sales box in the Sales Report tab says for each console what is included, or how far the newest upload goes, so you can see why one is missing. That box is for the team and is not in exports or share links.' },
+      { kind: 'p', text: 'Audience reach counts a YouTube video by its views and an article by the outlet\'s monthly visitors. View counts for approved YouTube coverage are fetched automatically every two hours (new videos first, then refreshed for six months), so a report full of YouTube coverage no longer shows 0 reach. The PR Dashboard and the home Dashboard use the same numbers.' },
       { kind: 'p', text: 'When you pick a game, sales include all of its Steam products: the base game, DLC, editions and soundtrack. Games are matched to their sales by Steam App ID.' },
       { kind: 'p', text: 'In the PR Coverage tab the totals count every approved piece. The list of items underneath shows the 50 newest; for the full list use PR Coverage, then PR Report.' },
       { kind: 'h3', text: 'Sharing' },
