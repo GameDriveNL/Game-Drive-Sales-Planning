@@ -87,6 +87,7 @@ export async function GET(request: NextRequest) {
         (i.source_type as string | null) ?? null,
         (i.source_metadata as Record<string, unknown> | null) ?? null,
         reachOutlet?.monthly_unique_visitors ?? null,
+        i.url,
       ) || 0
       if (i.review_score) { covReviewSum += Number(i.review_score); covReviewCount++ }
       const outlet = i.outlet as Record<string, unknown> | null

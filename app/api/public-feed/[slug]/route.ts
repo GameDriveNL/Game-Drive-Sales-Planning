@@ -1,4 +1,4 @@
-import { youtubeReach } from '@/lib/coverage-metrics'
+import { reachOverride } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { quotedContains } from '@/lib/postgrest'
@@ -87,7 +87,7 @@ export async function GET(
     let videoViews = 0
     const coverageItems = items.map(row => {
       const { source_type, source_metadata, ...item } = row
-      const views = youtubeReach({ source_type, source_metadata })
+      const views = reachOverride({ url: item.url, source_type, source_metadata })
       if (views === null) return item
       videoViews += views
       const outlet = item.outlet as Record<string, unknown> | null

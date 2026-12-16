@@ -1,4 +1,4 @@
-import { youtubeReach } from '@/lib/coverage-metrics'
+import { reachOverride } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
@@ -39,7 +39,7 @@ function formatNumber(n: number): string {
 
 function buildDigestHtml(clientName: string, rawItems: CoverageItem[], dateRange: string): string {
   const items = rawItems.map(i => {
-    const views = youtubeReach(i as { source_type?: unknown; source_metadata?: unknown })
+    const views = reachOverride(i as { url?: unknown; source_type?: unknown; source_metadata?: unknown })
     return views === null ? i : { ...i, monthly_unique_visitors: views }
   })
   const totalReach = items.reduce((sum, i) => sum + (Number(i.monthly_unique_visitors) || 0), 0)

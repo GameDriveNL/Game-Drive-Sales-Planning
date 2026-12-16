@@ -8,6 +8,7 @@ import { CoverageNav } from '../components/CoverageNav'
 import * as XLSX from 'xlsx'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../../components/DateRangeControl'
+import { isSteamPage } from '@/lib/coverage-metrics'
 
 const SOCIAL_SOURCE_TYPES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit'])
 
@@ -903,6 +904,7 @@ export default function CoverageReportPage() {
               {(() => {
                 const outletMap = new Map<string, { name: string; umv: number; tier: string; count: number }>()
                 for (const it of visibleItems) {
+                  if (isSteamPage(it.url)) continue
                   const id = it.outlet?.id || it.outlet?.name || 'unknown'
                   const name = it.outlet?.name || '—'
                   const umv = it.outlet?.monthly_unique_visitors || 0

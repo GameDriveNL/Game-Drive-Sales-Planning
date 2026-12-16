@@ -76,10 +76,35 @@ export function youtubeReach(item: { source_type?: unknown; source_metadata?: un
   return Number((item.source_metadata as { views?: unknown } | null)?.views) || 0
 }
 
+/**
+ * Steam's own store and community pages. They stay in coverage lists, but they are not press,
+ * and counting them would credit one link with all of Steam's traffic.
+ */
+export function isSteamPage(url: unknown): boolean {
+  if (typeof url !== 'string') return false
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return ['steampowered.com', 'steamcommunity.com'].some(d => host === d || host.endsWith('.' + d))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The reach to use in place of a piece's stored audience figures: nothing for a Steam page,
+ * views for a YouTube video. Null for anything else, so callers keep their own rule.
+ */
+export function reachOverride(item: { url?: unknown; source_type?: unknown; source_metadata?: unknown }): number | null {
+  if (isSteamPage(item.url)) return 0
+  return youtubeReach(item)
+}
+
 // The single reach number used for aggregation in summary stats.
 // Returns null for platforms where we only have engagement (Reddit, Instagram)
 // since upvotes/likes are not the same as reach.
-export function getPrimaryReach(sourceType: string | null, meta: Meta | null, outletMuv: number | null): number | null {
+export function getPrimaryReach(sourceType: string | null, meta: Meta | null, outletMuv: number | null, url?: unknown): number | null {
+  // 0 rather than null: callers fall back to the outlet's traffic on null
+  if (isSteamPage(url)) return 0
   if (!sourceType) return outletMuv
   switch (sourceType) {
     case 'youtube':

@@ -2,7 +2,7 @@
  * Server side helpers for chart annotations: finding days with unusual revenue
  * and the PR coverage that goes with a date or a named influencer or outlet.
  */
-import { youtubeReach } from '@/lib/coverage-metrics'
+import { reachOverride } from '@/lib/coverage-metrics'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const DAY = 86400000
@@ -54,7 +54,7 @@ async function coverageBetween(
         outlet: outlet?.name || null,
         tier: outlet?.tier || null,
         date: row.publish_date,
-        reach: youtubeReach(row) ?? Number(row.monthly_unique_visitors || outlet?.monthly_unique_visitors || 0),
+        reach: reachOverride(row) ?? Number(row.monthly_unique_visitors || outlet?.monthly_unique_visitors || 0),
       })
     }
     if (!data || data.length < 1000) break

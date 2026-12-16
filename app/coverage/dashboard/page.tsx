@@ -1,6 +1,6 @@
 'use client'
 
-import { youtubeReach } from '@/lib/coverage-metrics'
+import { isSteamPage, reachOverride } from '@/lib/coverage-metrics'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../../components/DateRangeControl'
@@ -244,7 +244,7 @@ export default function DashboardPage() {
 
   // A YouTube video reaches its views, as in client reports; everything else its stored audience
   const itemReach = (item: (typeof approved)[number]) =>
-    youtubeReach(item as { source_type?: unknown; source_metadata?: unknown }) ?? (item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0)
+    reachOverride(item as { url?: unknown; source_type?: unknown; source_metadata?: unknown }) ?? (item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors || 0)
 
   const totalCoverage = approved.length
   const totalAudienceReach = useMemo(() =>
@@ -253,7 +253,7 @@ export default function DashboardPage() {
   )
   // Real views where we have them (YouTube), otherwise ~3% of monthly visitors (industry standard)
   const itemViews = (item: (typeof approved)[number]) =>
-    youtubeReach(item as { source_type?: unknown; source_metadata?: unknown }) ?? itemReach(item) * 0.03
+    reachOverride(item as { url?: unknown; source_type?: unknown; source_metadata?: unknown }) ?? itemReach(item) * 0.03
   const estimatedViews = Math.round(approved.reduce((sum, item) => sum + itemViews(item), 0))
   const uniqueOutlets = useMemo(() => {
     const set = new Set<string>()
@@ -319,7 +319,7 @@ export default function DashboardPage() {
     const map = new Map<string, { name: string; umv: number; tier: string; count: number }>()
     approved.forEach(i => {
       const o = i.outlet
-      if (!o) return
+      if (!o || isSteamPage((i as { url?: unknown }).url)) return
       const id = o.id || o.name || 'unknown'
       const existing = map.get(id)
       if (existing) existing.count++

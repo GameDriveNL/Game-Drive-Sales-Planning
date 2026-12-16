@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
-import { getDisplayMetrics, getPrimaryReach } from '@/lib/coverage-metrics'
+import { getDisplayMetrics, getPrimaryReach, isSteamPage } from '@/lib/coverage-metrics'
 import { annotationType } from '@/lib/chart-annotations'
 
 function getSupabase() {
@@ -236,7 +236,7 @@ export async function GET(request: NextRequest) {
           const sourceType = (i.source_type as string | null) || null
           const meta = (i.source_metadata as Record<string, unknown> | null) || null
           const display_metrics = getDisplayMetrics(sourceType, meta)
-          const display_visitors = getPrimaryReach(sourceType, meta, outlet?.monthly_unique_visitors as number | null)
+          const display_visitors = getPrimaryReach(sourceType, meta, outlet?.monthly_unique_visitors as number | null, i.url)
           return { ...i, display_metrics, display_visitors } as Record<string, unknown>
         })
 
@@ -255,6 +255,9 @@ export async function GET(request: NextRequest) {
             const day = String(item.publish_date).split('T')[0]
             publishDates[day] = (publishDates[day] || 0) + 1
           }
+
+          // Steam's own pages are listed as coverage but are not press outlets
+          if (isSteamPage(item.url)) continue
 
           if (outlet) {
             const outletId = String(outlet.id)

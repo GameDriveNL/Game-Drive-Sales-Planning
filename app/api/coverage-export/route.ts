@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getOutletDisplayName, extractDomain } from '@/lib/outlet-utils'
-import { getDisplayMetrics, getPrimaryReach } from '@/lib/coverage-metrics'
+import { getDisplayMetrics, getPrimaryReach, isSteamPage } from '@/lib/coverage-metrics'
 
 function getSupabase() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -96,7 +96,7 @@ export async function GET(request: NextRequest) {
       // - Social: actual content views (video views, tweet impressions, TikTok plays)
       // - News/media: outlet monthly unique visitors (Hypestat traffic proxy)
       // - Reddit/Instagram: null — only engagement data available, not true reach
-      const display_visitors = getPrimaryReach(sourceType, meta, outlet?.monthly_unique_visitors ?? null)
+      const display_visitors = getPrimaryReach(sourceType, meta, outlet?.monthly_unique_visitors ?? null, url)
 
       // Compute display domain
       const display_domain = outlet?.domain || (url ? extractDomain(url) : null)
@@ -240,7 +240,7 @@ export async function GET(request: NextRequest) {
       const sourceType = i.source_type as string | null
       // Only flag news/media outlets missing traffic — social platforms use content-level metrics
       const isSocial = sourceType && SOCIAL_SOURCE_TYPES.has(sourceType)
-      return !isSocial && outlet?.id && !i.display_visitors
+      return !isSocial && !isSteamPage(i.url) && outlet?.id && !i.display_visitors
     }).length
     const filledFields = (totalPieces * 4) - missingOutlet - missingTerritory - missingSentiment - missingDate
 

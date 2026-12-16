@@ -1,4 +1,4 @@
-import { youtubeReach } from '@/lib/coverage-metrics'
+import { reachOverride } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
   }
 
   const rows = (items as Array<Record<string, unknown>>).map(row => {
-    const views = youtubeReach(row)
+    const views = reachOverride(row)
     return views === null ? row : { ...row, monthly_unique_visitors: views }
   }) as unknown as Array<{
     id: string; title: string | null; url: string; publish_date: string | null;
