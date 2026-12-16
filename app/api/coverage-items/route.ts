@@ -107,14 +107,23 @@ export async function GET(request: NextRequest) {
       data = rows.map(row => ({ ...row, source_metadata: { views: (row.source_metadata as { views?: unknown } | null)?.views } }))
       count = data.length
     } else {
-      const run = () => buildQuery('*, outlet:outlets(id, name, domain, tier, monthly_unique_visitors), game:games(id, name), client:clients(id, name), campaign:coverage_campaigns(id, name)', hasFilters ? 'exact' : 'estimated').range(offset, offset + limit - 1)
-      let result = await run()
-      // A big game's rows may not be in the database's cache yet. A try that times out has
-      // loaded part of them, so trying again usually succeeds.
-      for (let retry = 0; retry < 2 && result.error?.code === '57014'; retry++) result = await run()
-      data = result.data as unknown as Record<string, unknown>[] | null
-      error = result.error
-      count = result.count
+      // The rows and the number of matches are asked for separately, so each gets its own
+      // statement timeout. Counting a big game means reading all of its rows.
+      // A big game's rows may also not be in the database's cache yet: a try that times
+      // out has loaded part of them, so trying again usually succeeds.
+      const withRetry = async <T extends { error: { code?: string } | null }>(run: () => PromiseLike<T>): Promise<T> => {
+        let result = await run()
+        for (let retry = 0; retry < 2 && result.error?.code === '57014'; retry++) result = await run()
+        return result
+      }
+      const [rowsResult, countResult] = await Promise.all([
+        withRetry(() => buildQuery('*, outlet:outlets(id, name, domain, tier, monthly_unique_visitors), game:games(id, name), client:clients(id, name), campaign:coverage_campaigns(id, name)').range(offset, offset + limit - 1)),
+        withRetry(() => buildQuery('id', hasFilters ? 'exact' : 'estimated').range(0, 0)),
+      ])
+      data = rowsResult.data as unknown as Record<string, unknown>[] | null
+      error = rowsResult.error
+      // If only the count failed, the rows are still worth showing
+      count = countResult.error ? offset + (data?.length || 0) : countResult.count
     }
 
     if (error) {
