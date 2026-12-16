@@ -49,17 +49,13 @@ export async function GET(
       .eq('id', game.client_id)
       .single()
 
-    // Get approved coverage items, a page at a time: the totals have to count all of them
+    // All approved coverage items: the totals have to count every one. Their ids are found
+    // first and the rows read by id, because asking for source_metadata in the paged query
+    // unpacks it for every match on every page and times out on big games.
     const feedQuery = () => {
     let query = supabase
       .from('coverage_items')
-      .select(`
-        id, title, url, publish_date, territory, coverage_type,
-        monthly_unique_visitors, review_score, quotes, sentiment,
-        campaign_section, source_type, source_metadata,
-        outlet:outlets(id, name, domain, tier, monthly_unique_visitors, country),
-        campaign:coverage_campaigns(id, name)
-      `)
+      .select('id')
       // Also include items with null game_id whose title contains the game name —
       // these are auto-discovered items that got ingested via keyword scan before
       // the game_id linkage was corrected
@@ -76,13 +72,34 @@ export async function GET(
     return query
     }
 
-    const items: Record<string, unknown>[] = []
+    const ids: string[] = []
     for (let start = 0; start < 20000; start += 1000) {
-      const { data: page, error: itemsError } = await feedQuery().range(start, start + 999)
-      if (itemsError) throw itemsError
-      items.push(...((page || []) as unknown as Record<string, unknown>[]))
+      const { data: page, error: idsError } = await feedQuery().range(start, start + 999)
+      if (idsError) throw idsError
+      ids.push(...(page || []).map(row => row.id as string))
       if (!page || page.length < 1000) break
     }
+
+    const rowsById = new Map<string, Record<string, unknown>>()
+    const chunks: string[][] = []
+    for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200))
+    for (let i = 0; i < chunks.length; i += 4) {
+      const results = await Promise.all(chunks.slice(i, i + 4).map(chunk => supabase
+        .from('coverage_items')
+        .select(`
+          id, title, url, publish_date, territory, coverage_type,
+          monthly_unique_visitors, review_score, quotes, sentiment,
+          campaign_section, source_type, source_metadata,
+          outlet:outlets(id, name, domain, tier, monthly_unique_visitors, country),
+          campaign:coverage_campaigns(id, name)
+        `)
+        .in('id', chunk)))
+      for (const { data, error: rowsError } of results) {
+        if (rowsError) throw rowsError
+        for (const row of (data || []) as unknown as Record<string, unknown>[]) rowsById.set(row.id as string, row)
+      }
+    }
+    const items = ids.map(id => rowsById.get(id)).filter((row): row is Record<string, unknown> => !!row)
 
     let videoViews = 0
     const coverageItems = items.map(row => {
