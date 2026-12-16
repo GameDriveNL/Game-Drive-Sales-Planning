@@ -1,6 +1,6 @@
 'use client'
 
-import { isSteamPage, youtubeReach } from '@/lib/coverage-metrics'
+import { youtubeReach } from '@/lib/coverage-metrics'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Sidebar } from '../../components/Sidebar'
 import { useAuth } from '@/lib/auth-context'
@@ -1084,9 +1084,7 @@ export default function CoverageFeedPage() {
                             </div>
                           </td>
                           <td style={{ padding: '8px 12px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#1e293b' }}>
-                            {isSteamPage(item.url)
-                              ? <span style={{ fontSize: '11px', color: '#94a3b8' }} title="Steam's own pages are not press, so they do not count towards audience reach">Not counted</span>
-                              : formatNumber(youtubeReach(item) || item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors)}
+                            {formatNumber(youtubeReach(item) || item.monthly_unique_visitors || item.outlet?.monthly_unique_visitors)}
                             {item.source_metadata?.sullygnome_hours_watched != null && (
                               <div style={{ fontSize: '10px', color: '#7c3aed', marginTop: '1px' }}>
                                 {Number(item.source_metadata.sullygnome_hours_watched).toLocaleString()} hrs watched
