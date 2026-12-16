@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { classifyCoverageType } from '@/lib/coverage-utils'
 import { quotedContains } from '@/lib/postgrest'
+import { fetchAllCoverageRows, largeJson } from '@/lib/coverage-rows'
+
+export const maxDuration = 60
 
 function getSupabase() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -48,46 +51,71 @@ export async function GET(request: NextRequest) {
       searchParams.get('hide_duplicates') === 'true' ? 'x' : null,
     ].some(Boolean)
 
-    let query = supabase
-      .from('coverage_items')
-      .select('*, outlet:outlets(id, name, domain, tier, monthly_unique_visitors), game:games(id, name), client:clients(id, name), campaign:coverage_campaigns(id, name)', { count: hasFilters ? 'exact' : 'estimated' })
-      .order(sortBy, { ascending: sortDir === 'asc', nullsFirst: false })
-      .order('id', { ascending: true }) // stable tiebreaker — prevents shuffling on refresh
-      .range(offset, offset + limit - 1)
-
-    if (clientId) query = query.eq('client_id', clientId)
+    // Also catch items scraped via keyword that weren't linked to a game_id —
+    // fetch the game name and match on title as a fallback
+    let gameFilter: string | null = null
     if (gameId) {
-      // Also catch items scraped via keyword that weren't linked to a game_id —
-      // fetch the game name and match on title as a fallback
       const { data: gameRow } = await supabase.from('games').select('name, client_id').eq('id', gameId).single()
-      if (gameRow?.name && gameRow.client_id) {
-        // Never another client's items, even when their title mentions this game
-        query = query.or(`game_id.eq.${gameId},and(game_id.is.null,or(client_id.is.null,client_id.eq.${gameRow.client_id}),title.ilike.${quotedContains(gameRow.name)})`)
-      } else {
-        query = query.eq('game_id', gameId)
-      }
+      // Never another client's items, even when their title mentions this game
+      if (gameRow?.name && gameRow.client_id) gameFilter = `game_id.eq.${gameId},and(game_id.is.null,or(client_id.is.null,client_id.eq.${gameRow.client_id}),title.ilike.${quotedContains(gameRow.name)})`
     }
-    if (outletId) query = query.eq('outlet_id', outletId)
-    if (campaignId) query = query.eq('campaign_id', campaignId)
-    if (coverageType) query = query.eq('coverage_type', coverageType)
-    if (sentiment) query = query.eq('sentiment', sentiment)
-    if (approvalStatus) query = query.eq('approval_status', approvalStatus)
-    if (sourceType) query = query.eq('source_type', sourceType)
-    if (territory) query = query.eq('territory', territory)
-    if (isAiGenerated === 'true') query = query.eq('is_ai_generated', true)
-    else if (isAiGenerated === 'false') query = query.or('is_ai_generated.is.null,is_ai_generated.eq.false')
-    if (search) query = query.ilike('title', `%${search}%`)
-    if (dateFrom) query = query.gte('publish_date', dateFrom)
-    if (dateTo) query = query.lte('publish_date', dateTo)
-    if (tier) query = query.not('outlet_id', 'is', null)
-
-    // Hide duplicates: only show originals (collapse syndications)
     const hideDuplicates = searchParams.get('hide_duplicates') === 'true'
-    if (hideDuplicates) {
-      query = query.or('is_original.eq.true,duplicate_group_id.is.null')
+
+    const buildQuery = (select: string, count?: 'exact' | 'estimated') => {
+      let query = supabase
+        .from('coverage_items')
+        .select(select, count ? { count } : undefined)
+        .order(sortBy, { ascending: sortDir === 'asc', nullsFirst: false })
+        .order('id', { ascending: true }) // stable tiebreaker — prevents shuffling on refresh
+        // Steam's own pages are never shown here; filtering in the query keeps the count honest
+        .not('url', 'ilike', '%://store.steampowered.com/%')
+        .not('url', 'ilike', '%://steamcommunity.com/%')
+
+      if (clientId) query = query.eq('client_id', clientId)
+      if (gameFilter) query = query.or(gameFilter)
+      else if (gameId) query = query.eq('game_id', gameId)
+      if (outletId) query = query.eq('outlet_id', outletId)
+      if (campaignId) query = query.eq('campaign_id', campaignId)
+      if (coverageType) query = query.eq('coverage_type', coverageType)
+      if (sentiment) query = query.eq('sentiment', sentiment)
+      if (approvalStatus === 'approved') query = query.in('approval_status', ['auto_approved', 'manually_approved'])
+      else if (approvalStatus) query = query.eq('approval_status', approvalStatus)
+      if (sourceType) query = query.eq('source_type', sourceType)
+      if (territory) query = query.eq('territory', territory)
+      if (isAiGenerated === 'true') query = query.eq('is_ai_generated', true)
+      else if (isAiGenerated === 'false') query = query.or('is_ai_generated.is.null,is_ai_generated.eq.false')
+      if (search) query = query.ilike('title', `%${search}%`)
+      if (dateFrom) query = query.gte('publish_date', dateFrom)
+      if (dateTo) query = query.lte('publish_date', dateTo)
+      if (tier) query = query.not('outlet_id', 'is', null)
+      // Hide duplicates: only show originals (collapse syndications)
+      if (hideDuplicates) query = query.or('is_original.eq.true,duplicate_group_id.is.null')
+      return query
     }
 
-    const { data, error, count } = await query
+    let data: Record<string, unknown>[] | null = null
+    let error: { message: string; code?: string } | null = null
+    let count: number | null = null
+    // More than one request's worth is asked for by pages that add up totals (PR Dashboard)
+    const wantAll = limit > 1000 && offset === 0
+    if (wantAll) {
+      const rows = await fetchAllCoverageRows(
+        supabase,
+        (from, to) => buildQuery('id').range(from, to),
+        'id, title, url, publish_date, coverage_type, source_type, source_metadata, monthly_unique_visitors, sentiment, territory, approval_status, noise_flags, client_id, game_id, outlet_id, duplicate_group_id, is_original, outlet:outlets(id, name, domain, tier, monthly_unique_visitors)',
+      )
+      data = rows.map(row => ({ ...row, source_metadata: { views: (row.source_metadata as { views?: unknown } | null)?.views } }))
+      count = data.length
+    } else {
+      const run = () => buildQuery('*, outlet:outlets(id, name, domain, tier, monthly_unique_visitors), game:games(id, name), client:clients(id, name), campaign:coverage_campaigns(id, name)', hasFilters ? 'exact' : 'estimated').range(offset, offset + limit - 1)
+      let result = await run()
+      // A big game's rows may not be in the database's cache yet. A try that times out has
+      // loaded part of them, so trying again usually succeeds.
+      for (let retry = 0; retry < 2 && result.error?.code === '57014'; retry++) result = await run()
+      data = result.data as unknown as Record<string, unknown>[] | null
+      error = result.error
+      count = result.count
+    }
 
     if (error) {
       console.error('Error fetching coverage items:', error)
@@ -176,7 +204,7 @@ export async function GET(request: NextRequest) {
       }
     })
 
-    return NextResponse.json({ data: enriched, count: tier ? filtered.length : count })
+    return largeJson(request, { data: enriched, count: tier ? filtered.length : count })
   } catch (err) {
     console.error('Coverage items GET error:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

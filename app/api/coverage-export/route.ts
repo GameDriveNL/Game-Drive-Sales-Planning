@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getOutletDisplayName, extractDomain } from '@/lib/outlet-utils'
 import { getDisplayMetrics, getPrimaryReach, isSteamPage } from '@/lib/coverage-metrics'
+import { fetchAllCoverageRows, largeJson } from '@/lib/coverage-rows'
+
+// A report over a big client takes a while
+export const maxDuration = 60
 
 function getSupabase() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -10,7 +14,7 @@ function getSupabase() {
   return createClient(supabaseUrl, supabaseKey)
 }
 
-// GET - Fetch all coverage data for export (no pagination limit)
+// GET - Fetch all coverage data for export, however many pieces there are
 export async function GET(request: NextRequest) {
   try {
     const supabase = getSupabase()
@@ -23,36 +27,39 @@ export async function GET(request: NextRequest) {
     const approvalStatus = searchParams.get('approval_status')
     const campaignId = searchParams.get('campaign_id')
 
-    let query = supabase
-      .from('coverage_items')
-      .select('*, outlet:outlets(id, name, domain, tier, monthly_unique_visitors, country), game:games(id, name), client:clients(id, name), campaign:coverage_campaigns(id, name)')
-      .order('publish_date', { ascending: false })
-      .limit(5000)
+    const idQuery = () => {
+      let query = supabase
+        .from('coverage_items')
+        .select('id')
+        .order('publish_date', { ascending: false })
+        .order('id', { ascending: true })
 
-    // Only show approved items by default for client reports
-    if (approvalStatus) {
-      if (approvalStatus === 'all') {
-        // No filter — include all statuses (approved, pending, rejected)
-      } else if (approvalStatus === 'approved') {
-        query = query.in('approval_status', ['auto_approved', 'manually_approved'])
+      // Only show approved items by default for client reports
+      if (approvalStatus) {
+        if (approvalStatus === 'all') {
+          // No filter — include all statuses (approved, pending, rejected)
+        } else if (approvalStatus === 'approved') {
+          query = query.in('approval_status', ['auto_approved', 'manually_approved'])
+        } else {
+          query = query.eq('approval_status', approvalStatus)
+        }
       } else {
-        query = query.eq('approval_status', approvalStatus)
+        query = query.in('approval_status', ['auto_approved', 'manually_approved'])
       }
-    } else {
-      query = query.in('approval_status', ['auto_approved', 'manually_approved'])
+
+      if (clientId) query = query.eq('client_id', clientId)
+      if (gameId) query = query.eq('game_id', gameId)
+      if (dateFrom) query = query.gte('publish_date', dateFrom)
+      if (dateTo) query = query.lte('publish_date', dateTo)
+      if (campaignId) query = query.eq('campaign_id', campaignId)
+      return query
     }
 
-    if (clientId) query = query.eq('client_id', clientId)
-    if (gameId) query = query.eq('game_id', gameId)
-    if (dateFrom) query = query.gte('publish_date', dateFrom)
-    if (dateTo) query = query.lte('publish_date', dateTo)
-    if (campaignId) query = query.eq('campaign_id', campaignId)
-
-    const { data, error } = await query
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
+    const data = await fetchAllCoverageRows(
+      supabase,
+      (from, to) => idQuery().range(from, to),
+      'id, title, url, publish_date, discovered_at, created_at, source_type, source_metadata, coverage_type, territory, sentiment, quotes, review_score, monthly_unique_visitors, campaign_section, campaign_id, client_id, game_id, outlet_id, approval_status, outlet:outlets(id, name, domain, tier, monthly_unique_visitors, country), campaign:coverage_campaigns(id, name)',
+    )
 
     // Also fetch campaigns for this client/game
     let campaignQuery = supabase
@@ -244,8 +251,9 @@ export async function GET(request: NextRequest) {
     }).length
     const filledFields = (totalPieces * 4) - missingOutlet - missingTerritory - missingSentiment - missingDate
 
-    return NextResponse.json({
-      items,
+    return largeJson(request, {
+      // The pages show the computed display fields, so the raw platform data stays here
+      items: items.map(item => ({ ...item, source_metadata: undefined })),
       campaigns: campaigns || [],
       summary: {
         total_pieces: totalPieces,

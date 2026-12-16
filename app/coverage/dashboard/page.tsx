@@ -170,7 +170,7 @@ export default function DashboardPage() {
     const prevTo = from - day
     const prevFrom = prevTo - (to - from)
     const iso = (ms: number) => new Date(ms).toISOString().split('T')[0]
-    const params = new URLSearchParams({ date_from: iso(prevFrom), date_to: iso(prevTo), limit: '5000' })
+    const params = new URLSearchParams({ date_from: iso(prevFrom), date_to: iso(prevTo), limit: '50000', approval_status: 'approved' })
     if (clientFilter) params.set('client_id', clientFilter)
     if (gameFilter) params.set('game_id', gameFilter)
     let current = true
@@ -196,9 +196,9 @@ export default function DashboardPage() {
       : getDateRange(period)
     if (dateRange.from) params.set('date_from', dateRange.from)
     if (dateRange.to) params.set('date_to', dateRange.to)
-    params.set('limit', '5000')
-    // Only approved items for dashboard stats
-    // (include all for comprehensive view)
+    // Every approved piece: the figures on this page are added up from these
+    params.set('limit', '50000')
+    params.set('approval_status', 'approved')
 
     try {
       const res = await fetch(`/api/coverage-items?${params}`)
@@ -430,7 +430,7 @@ export default function DashboardPage() {
               {filteredGames.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
             <div style={{ flex: 1 }} />
-            {/* No All Time: the figures are added up in the browser from at most 5,000 items */}
+            {/* No All Time: the figures are added up in the browser from every approved piece in the period */}
             <DateRangeControl
               value={period}
               onChange={choosePeriod}

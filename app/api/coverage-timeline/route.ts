@@ -1,10 +1,13 @@
 import { reachOverride } from '@/lib/coverage-metrics'
+import { fetchAllCoverageRows, largeJson } from '@/lib/coverage-rows'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 
 function getSupabase() {
   return getServerSupabase()
 }
+
+export const maxDuration = 60
 
 // GET /api/coverage-timeline — Coverage items + sales events for timeline view
 export async function GET(request: NextRequest) {
@@ -18,17 +21,20 @@ export async function GET(request: NextRequest) {
 
   try {
     // Fetch coverage items
-    let covQuery = supabase
-      .from('coverage_items')
-      .select('id, title, url, publish_date, coverage_type, sentiment, source_type, source_metadata, monthly_unique_visitors, review_score, campaign_section, campaign_id, is_original, duplicate_group_id, outlet:outlets(id, name, tier, monthly_unique_visitors), game:games(id, name), campaign:coverage_campaigns(id, name)')
-      .in('approval_status', ['auto_approved', 'manually_approved'])
-      .order('publish_date', { ascending: true })
-      .limit(2000)
+    const idQuery = () => {
+      let q = supabase
+        .from('coverage_items')
+        .select('id')
+        .in('approval_status', ['auto_approved', 'manually_approved'])
+        .order('publish_date', { ascending: true })
+        .order('id', { ascending: true })
 
-    if (clientId) covQuery = covQuery.eq('client_id', clientId)
-    if (gameId) covQuery = covQuery.eq('game_id', gameId)
-    if (dateFrom) covQuery = covQuery.gte('publish_date', dateFrom)
-    if (dateTo) covQuery = covQuery.lte('publish_date', dateTo)
+      if (clientId) q = q.eq('client_id', clientId)
+      if (gameId) q = q.eq('game_id', gameId)
+      if (dateFrom) q = q.gte('publish_date', dateFrom)
+      if (dateTo) q = q.lte('publish_date', dateTo)
+      return q
+    }
 
     // Fetch sales events for overlay
     let salesQuery = supabase
@@ -52,13 +58,15 @@ export async function GET(request: NextRequest) {
       campaignsQuery = campaignsQuery.eq('client_id', game.client_id)
     }
 
-    const [covResult, salesResult, campaignsResult] = await Promise.all([
-      covQuery,
+    const [covRows, salesResult, campaignsResult] = await Promise.all([
+      fetchAllCoverageRows(
+        supabase,
+        (from, to) => idQuery().range(from, to),
+        'id, title, url, publish_date, coverage_type, sentiment, source_type, source_metadata, monthly_unique_visitors, review_score, campaign_section, campaign_id, is_original, duplicate_group_id, outlet:outlets(id, name, tier, monthly_unique_visitors), game:games(id, name), campaign:coverage_campaigns(id, name)',
+      ),
       salesQuery,
       campaignsQuery,
     ])
-
-    if (covResult.error) throw covResult.error
 
     // Filter sales by client if needed (via product.game.client_id)
     // Denied sales never ran, so they are no part of the overlay
@@ -78,8 +86,8 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    return NextResponse.json({
-      coverage: (covResult.data || []).map(row => {
+    return largeJson(request, {
+      coverage: covRows.map(row => {
         const { source_type, source_metadata, ...item } = row as Record<string, unknown>
         const views = reachOverride({ url: item.url, source_type, source_metadata })
         if (views === null) return item

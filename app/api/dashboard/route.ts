@@ -64,16 +64,22 @@ export async function GET(request: NextRequest) {
     const platformBreakdown = salesSummary.platform_breakdown || []
 
     // --- Coverage metrics ---
-    const { data: covItems } = await supabase
-      .from('coverage_items')
-      .select('id, title, url, publish_date, coverage_type, source_type, source_metadata, monthly_unique_visitors, review_score, outlet:outlets(name, tier, monthly_unique_visitors)')
-      .eq('client_id', clientId)
-      .in('approval_status', ['auto_approved', 'manually_approved'])
-      .gte('publish_date', fmt(thirtyDaysAgo))
-      .order('publish_date', { ascending: false })
-      .limit(200)
-
-    const coverage = covItems || []
+    // Paged: Supabase returns at most 1,000 rows per request, and the totals count every piece
+    const coverage: Record<string, unknown>[] = []
+    for (let start = 0; start < 20000; start += 1000) {
+      const { data: page, error: covError } = await supabase
+        .from('coverage_items')
+        .select('id, title, url, publish_date, coverage_type, source_type, source_metadata, monthly_unique_visitors, review_score, outlet:outlets(name, tier, monthly_unique_visitors)')
+        .eq('client_id', clientId)
+        .in('approval_status', ['auto_approved', 'manually_approved'])
+        .gte('publish_date', fmt(thirtyDaysAgo))
+        .order('publish_date', { ascending: false })
+        .order('id', { ascending: true })
+        .range(start, start + 999)
+      if (covError) throw covError
+      coverage.push(...((page || []) as Record<string, unknown>[]))
+      if (!page || page.length < 1000) break
+    }
     let covReach = 0
     let covReviewSum = 0
     let covReviewCount = 0
