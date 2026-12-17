@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { hash, isAllowedRedirect, isClaudeCallback, newSecret } from '@/lib/mcp/auth'
-import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +12,6 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null)
   const uris: unknown = body?.redirect_uris
-  await trace('register', request, { body })
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 10 || !uris.every(u => typeof u === 'string' && u.length < 500 && isAllowedRedirect(u))) {
     return NextResponse.json({ error: 'invalid_redirect_uri', error_description: 'Only Claude can connect to GameDrive' }, { status: 400 })
   }

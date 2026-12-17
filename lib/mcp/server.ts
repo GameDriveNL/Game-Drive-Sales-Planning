@@ -16,7 +16,7 @@ const byName = new Map(TOOLS.map(t => [t.name, t]))
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 /** Claude cuts off very long tool results, so ask for a narrower question instead */
-const MAX_RESULT_CHARS = 140_000
+const MAX_RESULT_CHARS = 80_000
 
 const INSTRUCTIONS = `GameDrive is Game Drive's platform for game sales planning and PR coverage. These tools act as the signed in person, with their permissions, on live data the whole team uses. Start with whoami, and read how_gamedrive_works before changing anything or reporting numbers. Show the person batch changes before saving them and get a yes before deleting.`
 

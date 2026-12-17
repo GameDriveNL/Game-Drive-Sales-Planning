@@ -5,7 +5,6 @@
 import { NextResponse } from 'next/server'
 import { accountForRequest } from '@/lib/mcp/auth'
 import { handleMessage } from '@/lib/mcp/server'
-import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -26,7 +25,6 @@ export async function POST(request: Request) {
     console.error('[mcp] auth', err)
     return NextResponse.json({ error: 'temporarily_unavailable' }, { status: 503 })
   }
-  await trace('mcp', request, { signed_in: !!me, has_token: !!request.headers.get('authorization') })
   if (!me) return unauthorized(request)
 
   const body = await request.json().catch(() => undefined)
@@ -50,7 +48,6 @@ export async function POST(request: Request) {
 
 // No server initiated stream and no sessions to end
 async function notAllowed(request: Request) {
-  await trace('mcp other', request, { has_token: !!request.headers.get('authorization') })
   // Someone probing without a token needs to be told how to sign in
   if (!(await accountForRequest(request).catch(() => null))) return unauthorized(request)
   return new Response(null, { status: 405, headers: { Allow: 'POST' } })

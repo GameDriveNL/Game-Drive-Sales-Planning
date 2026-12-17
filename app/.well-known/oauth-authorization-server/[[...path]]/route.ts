@@ -1,11 +1,9 @@
 import { NextResponse } from 'next/server'
-import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 
 /** OAuth server description for the Claude connector (RFC 8414). */
 export async function GET(request: Request) {
-  await trace('server metadata', request, { path: new URL(request.url).pathname })
   const origin = new URL(request.url).origin
   return NextResponse.json(
     {
