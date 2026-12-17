@@ -42,7 +42,7 @@
     },
     {
       "path": "/api/cron/coverage-dedup",
-      "schedule": "25 * * * *"
+      "schedule": "45 * * * *"
     },
     {
       "path": "/api/cron/sullygnome-scan",
