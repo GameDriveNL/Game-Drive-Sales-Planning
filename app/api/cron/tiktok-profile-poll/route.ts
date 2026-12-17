@@ -1,22 +1,14 @@
 /**
  * GET /api/cron/tiktok-profile-poll
  *
- * TikTok creator-graph forward poll. Runs daily at 03:00 UTC.
+ * TikTok creator poll. Runs daily at 03:00 UTC.
  *
- * For every known TikTok @handle (from past discovery via audit-tiktok), we:
- *   1. Stalk the profile via @tobyg74/tiktok-api-dl → up-to-date follower
- *      count and "videoCount" stat (telling us if there are new uploads)
- *   2. If `videoCount > stored_last_videoCount`, scrape the profile page's
- *      embedded SIGI_STATE JSON for the latest few video IDs + captions
- *   3. Filter for game-keyword match in caption
- *   4. Insert any new ones, scoring via the shared confidence helper
+ * For every TikTok creator seen covering a PR tracked game (tiktok_poll_creators)
+ * we read their recent videos from TikTok's public embed page. The normal profile
+ * page no longer contains the video list. Recent videos whose caption matches a
+ * game the creator has covered are added as coverage.
  *
- * This is the same mechanism Bram's tool uses — TikTok doesn't have RSS,
- * but the profile HTML carries enough JSON for forward discovery without
- * any paid API.
- *
- * Cost: $0. No Apify, no key. StalkUser confirmed working 2026-06-03 for
- * 4/4 test handles.
+ * Free, no Apify, no key.
  *
  * Auth: Bearer CRON_SECRET.
  */
@@ -28,73 +20,59 @@ import { detectOutletCountry } from '@/lib/outlet-country'
 import { stalkTikTokUser, classifyTier } from '@/lib/tiktok-stalk'
 import { scoreConfidence, getCreatorStanding, matchesGameBlacklist, type CreatorStanding } from '@/lib/coverage-confidence'
 import { detectNoise } from '@/lib/noise-detector'
+import { recordScannerError } from '@/lib/scanner-errors'
+import { findExistingUrls } from '@/lib/existing-urls'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-// Cap per-run — keeps each invocation under 300s. Handles are processed
-// oldest-first by rotation so every handle gets visited at least every
-// (HANDLES_PER_RUN × 24h / total_handles) interval.
-const HANDLES_PER_RUN = 200
+// Keeps each invocation under 300s
+const HANDLES_PER_RUN = 400
 const CONCURRENCY = 5
+// The embed page also lists pinned and old videos. Only take recent ones.
+const MAX_AGE_DAYS = 45
+// This many creators in a row with no readable page means TikTok is blocking us
+const BLOCKED_AFTER = 25
 
-interface TikTokScrapeResult {
+interface TikTokVideo {
   videoId: string
   description: string
-  createTimeISO: string | null
+  createTimeISO: string
   playCount: number | null
-  diggCount: number | null
 }
 
-/**
- * Scrape a TikTok profile page for its most-recent video list. We pull the
- * HTML and look for the SIGI_STATE embedded JSON, which contains the user's
- * recent posts. This is brittle (TikTok's HTML structure changes) but free
- * and works for the common case.
- *
- * Returns up to ~20 most-recent videos. Caller filters for game matches.
- */
-async function scrapeRecentVideos(handle: string): Promise<TikTokScrapeResult[]> {
+/** A creator's recent videos, or null when TikTok gave no readable page. */
+async function fetchRecentVideos(handle: string): Promise<TikTokVideo[] | null> {
   try {
-    const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), 15_000)
-    const r = await fetch(`https://www.tiktok.com/@${handle}`, {
+    const r = await fetch(`https://www.tiktok.com/embed/@${encodeURIComponent(handle)}`, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         Accept: 'text/html',
       },
-      signal: ctl.signal,
+      signal: AbortSignal.timeout(15_000),
     })
-    clearTimeout(timer)
-    if (!r.ok) return []
+    if (!r.ok) return null
     const html = await r.text()
-    // Look for the universal data script: <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"
-    const dataMatch = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/)
-    if (!dataMatch) return []
-    let data: unknown
-    try { data = JSON.parse(dataMatch[1]) } catch { return [] }
-    // Walk the structure to find ItemList or webapp.user-detail
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const root = data as any
-    const scope = root?.__DEFAULT_SCOPE__
-    const userDetail = scope?.['webapp.user-detail'] || scope?.UserDetail
-    const itemList = userDetail?.itemList || userDetail?.userInfo?.itemList || scope?.ItemList
-    let items: unknown[] = []
-    if (Array.isArray(itemList)) items = itemList
-    else if (itemList && typeof itemList === 'object') items = Object.values(itemList).flat()
-    return items
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .map((it: any) => ({
-        videoId: it?.id || '',
-        description: it?.desc || '',
-        createTimeISO: it?.createTime ? new Date(Number(it.createTime) * 1000).toISOString() : null,
-        playCount: typeof it?.stats?.playCount === 'number' ? it.stats.playCount : null,
-        diggCount: typeof it?.stats?.diggCount === 'number' ? it.stats.diggCount : null,
+    const match = html.match(/<script id="__FRONTITY_CONNECT_STATE__"[^>]*>([\s\S]*?)<\/script>/)
+    if (!match) return null
+    const pages = Object.values(JSON.parse(match[1])?.source?.data ?? {}) as Array<{ videoList?: unknown } | null>
+    const list = pages.map(page => page?.videoList).find(Array.isArray) as
+      | Array<{ id?: string; desc?: string; playCount?: unknown; privateItem?: boolean; authorUniqueId?: string }>
+      | undefined
+    if (!list) return null
+    return list
+      .filter(v => v.id && /^\d+$/.test(v.id) && !v.privateItem)
+      .filter(v => !v.authorUniqueId || v.authorUniqueId.toLowerCase() === handle)
+      .map(v => ({
+        videoId: v.id!,
+        description: v.desc || '',
+        // The top 32 bits of a TikTok video id are its upload time
+        createTimeISO: new Date(Number(BigInt(v.id!) >> BigInt(32)) * 1000).toISOString(),
+        playCount: v.playCount != null && Number.isFinite(Number(v.playCount)) ? Number(v.playCount) : null,
       }))
-      .filter(v => v.videoId)
   } catch {
-    return []
+    return null
   }
 }
 
@@ -122,43 +100,32 @@ export async function GET(request: NextRequest) {
     keywordsByGame.get(k.game_id)!.push(k.keyword)
   }
 
-  // Collect all known TikTok handles in our coverage_items, grouped by which
-  // games we've seen them cover.
-  const { data: ttRows } = await supabase
-    .from('coverage_items')
-    .select('source_metadata, game_id')
-    .eq('source_type', 'tiktok')
-    .in('game_id', games.map(g => g.id))
-    .limit(50000)
+  const { data: watched, error: watchedError } = await supabase.rpc('tiktok_poll_creators')
+  if (watchedError) {
+    await recordScannerError(supabase, {
+      scanner: 'tiktok-profile-poll',
+      category: 'unknown',
+      message: `creator list failed: ${watchedError.message}`,
+    })
+    return NextResponse.json({ error: 'Could not load the creator list' }, { status: 500 })
+  }
   type Meta = { handle: string; gameIds: Set<string> }
   const handles = new Map<string, Meta>()
-  for (const r of (ttRows || []) as Array<{ source_metadata: { handle?: string; author_handle?: string } | null; game_id: string }>) {
-    const h = (r.source_metadata?.handle || r.source_metadata?.author_handle || '').replace(/^@+/, '').toLowerCase()
-    if (!h) continue
-    if (!handles.has(h)) handles.set(h, { handle: h, gameIds: new Set() })
-    handles.get(h)!.gameIds.add(r.game_id)
+  for (const [handle, gameIds] of Object.entries((watched || {}) as Record<string, string[]>)) {
+    handles.set(handle, { handle, gameIds: new Set(gameIds) })
   }
 
-  // Rotation by slot (every 24h all handles get visited at least once
-  // given HANDLES_PER_RUN ≥ total_handles).
+  // Each day takes the next HANDLES_PER_RUN creators, wrapping round
   const allHandles = Array.from(handles.keys()).sort()
   const slot = Math.floor(Date.now() / (24 * 60 * 60 * 1000))
-  const offset = (slot * 137) % Math.max(1, allHandles.length)
+  const offset = (slot * HANDLES_PER_RUN) % Math.max(1, allHandles.length)
   const rotated = [...allHandles.slice(offset), ...allHandles.slice(0, offset)]
   const toPoll = rotated.slice(0, HANDLES_PER_RUN)
+  const oldestWanted = new Date(Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
-  // Existing dedup
-  const { data: existing } = await supabase
-    .from('coverage_items')
-    .select('url, game_id')
-    .eq('source_type', 'tiktok')
-    .in('game_id', games.map(g => g.id))
-    .limit(50000)
-  const existingByGame = new Map<string, Set<string>>()
-  for (const r of (existing || []) as Array<{ url: string; game_id: string }>) {
-    if (!existingByGame.has(r.game_id)) existingByGame.set(r.game_id, new Set())
-    existingByGame.get(r.game_id)!.add(r.url)
-  }
+  // URLs already stored or inserted during this run
+  const knownUrls = new Set<string>()
+  const videoUrl = (h: string, v: TikTokVideo) => `https://www.tiktok.com/@${h}/video/${v.videoId}`
 
   const outletCache = new Map<string, string | null>()
   const standings = new Map<string, CreatorStanding>()
@@ -178,6 +145,7 @@ export async function GET(request: NextRequest) {
   }
 
   let polled = 0, scraped = 0, inserted = 0, autoApproved = 0, pending = 0
+  let unreadableInARow = 0
   const errors: string[] = []
 
   for (let i = 0; i < toPoll.length; i += CONCURRENCY) {
@@ -188,22 +156,39 @@ export async function GET(request: NextRequest) {
     const batch = toPoll.slice(i, i + CONCURRENCY)
     const results = await Promise.all(batch.map(async (h) => {
       polled++
-      const stalk = await stalkTikTokUser(h)
-      if (!stalk) return { h, stalk: null, videos: [] as TikTokScrapeResult[] }
-      const videos = await scrapeRecentVideos(h)
-      if (videos.length > 0) scraped++
-      return { h, stalk, videos }
+      const videos = await fetchRecentVideos(h)
+      if (videos) scraped++
+      return { h, videos }
     }))
 
-    for (const { h, stalk, videos } of results) {
-      if (!stalk) continue
+    for (const { videos } of results) unreadableInARow = videos ? 0 : unreadableInARow + 1
+    if (scraped === 0 && unreadableInARow >= BLOCKED_AFTER) {
+      const message = `TikTok returned no readable pages for ${polled} creators in a row`
+      await recordScannerError(supabase, { scanner: 'tiktok-profile-poll', category: 'fetch_error', message })
+      errors.push(message)
+      break
+    }
+
+    const recent = results.map(({ h, videos }) => ({
+      h, videos: (videos || []).filter(v => v.createTimeISO >= oldestWanted),
+    }))
+    try {
+      const stored = await findExistingUrls(supabase, recent.flatMap(r => r.videos.map(v => videoUrl(r.h, v))))
+      stored.forEach(u => knownUrls.add(u))
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err))
+      continue  // these creators come round again on the next run
+    }
+
+    for (const { h, videos } of recent) {
       const meta = handles.get(h)
       if (!meta) continue
+      // Follower count, looked up only once a creator has something to add
+      let stalk: Awaited<ReturnType<typeof stalkTikTokUser>> | undefined
       for (const v of videos) {
-        const tikUrl = `https://www.tiktok.com/@${h}/video/${v.videoId}`
+        const tikUrl = videoUrl(h, v)
         for (const gameId of Array.from(meta.gameIds)) {
-          const existingSet = existingByGame.get(gameId) ?? new Set<string>()
-          if (existingSet.has(tikUrl)) continue
+          if (knownUrls.has(tikUrl)) continue
           const game = games.find(g => g.id === gameId)!
           const conf = scoreConfidence({
             title: v.description,
@@ -220,30 +205,32 @@ export async function GET(request: NextRequest) {
           if (standing === 'skip') continue
           if (await matchesGameBlacklist(supabase, gameId, v.description || '')) continue
           const approvalStatus = standing === 'review' ? 'pending_review' as const : conf.approvalStatus
+          if (stalk === undefined) stalk = await stalkTikTokUser(h)
+          const followers = stalk?.followerCount ?? null
+          const displayName = stalk?.displayName || h
           const noise = detectNoise({
             title: v.description, description: v.description,
-            audienceFollowers: stalk.followerCount,
+            audienceFollowers: followers,
             audienceViews: v.playCount,
             sourceType: 'tiktok',
           })
-          existingSet.add(tikUrl)
-          const tier = classifyTier(stalk.followerCount)
-          const oid = await ensureOutlet(h, stalk.displayName, stalk.followerCount, tier)
+          knownUrls.add(tikUrl)
+          const tier = classifyTier(followers ?? 0)
+          const oid = await ensureOutlet(h, displayName, followers, tier)
           const { error } = await supabase.from('coverage_items').insert({
             client_id: game.client_id, game_id: gameId, outlet_id: oid,
-            title: (v.description || `${stalk.displayName} TikTok`).substring(0, 500),
+            title: (v.description || `${displayName} TikTok`).substring(0, 500),
             url: tikUrl,
-            publish_date: v.createTimeISO ? v.createTimeISO.split('T')[0] : null,
+            publish_date: v.createTimeISO.split('T')[0],
             coverage_type: 'video', source_type: 'tiktok',
-            monthly_unique_visitors: stalk.followerCount,
+            monthly_unique_visitors: followers,
             source_metadata: {
               discovery: 'forward_poll',
               tiktok_profile_poll: true,
               handle: h,
               video_id: v.videoId,
-              followers_at_discovery: stalk.followerCount,
+              followers_at_discovery: followers,
               plays: v.playCount,
-              likes: v.diggCount,
               confidence_tier: conf.tier,
               confidence_reason: conf.reason,
               matched_keyword: conf.matchedKeyword,
