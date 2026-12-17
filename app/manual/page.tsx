@@ -126,6 +126,9 @@ const SECTIONS: Section[] = [
       ]},
       { kind: 'p', text: 'On the revenue per product pie chart, untick the products you do not want to compare. The percentages are worked out over the products that stay ticked. Select all brings them back.' },
 
+      { kind: 'h3', text: 'Retail keys' },
+      { kind: 'p', text: 'Analytics shows one number for all retail keys activated in the dates you have selected. Click By region to split it by region and by game, or to look at one game or one region. Steam only calls some regions "Region 1", "Region 2" and so on: click Rename to give them your own names, per client. Retail keys are left out of the Proposition Comparison table unless you click show retail keys.' },
+
       { kind: 'h3', text: 'Wishlists & Demo page' },
       { kind: 'p', text: 'Click "Wishlists & Demo" at the top of Analytics. It has three tabs: Wishlists, Bundles, and Demo. Pick the client and game at the top of the page.' },
       { kind: 'h3', text: 'Wishlists tab' },

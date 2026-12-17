@@ -73,6 +73,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'steam-wishlists': p('analytics', 'analytics', 'client'),
   'steam-bundles': p('analytics', 'analytics', 'client'),
   'annotations': p('analytics', 'analytics', 'client'),
+  'retail-regions': p('analytics', 'analytics', 'client'),
   'banner-preview/steam-app': p('analytics', 'analytics', 'shared'),
 
   // PR coverage

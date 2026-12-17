@@ -12,6 +12,8 @@ import * as XLSX from 'xlsx'
 import { Sidebar } from '../components/Sidebar'
 import ImportPerformanceModal from '../components/ImportPerformanceModal'
 import AddWidgetModal from '../components/AddWidgetModal'
+import RetailKeys from './RetailKeys'
+import { parseRetailProduct } from '@/lib/retail-keys'
 import EditWidgetModal from '../components/EditWidgetModal'
 import { useAuth } from '@/lib/auth-context'
 
@@ -150,6 +152,13 @@ export default function AnalyticsPage() {
     activations: number
   }>>([])
   const [propositionSortKey, setPropositionSortKey] = useState<string>('net_revenue')
+  // Retail keys have their own card, so they stay out of the product table unless asked for
+  const [showRetailProducts, setShowRetailProducts] = useState(false)
+  const retailProductCount = useMemo(() => propositionRows.filter(r => parseRetailProduct(r.product_name)).length, [propositionRows])
+  const tableRows = useMemo(
+    () => showRetailProducts ? propositionRows : propositionRows.filter(r => !parseRetailProduct(r.product_name)),
+    [propositionRows, showRetailProducts]
+  )
   const [propositionSortDir, setPropositionSortDir] = useState<'asc' | 'desc'>('desc')
   // Products Steam reports only as activations (free DLC, demos, key redemptions): no sales, so the main
   // performance query never returns them. They are listed in the product filter from the breakdown instead.
@@ -3455,6 +3464,8 @@ export default function AnalyticsPage() {
               ))}
             </div>
 
+            {!isEditMode && <RetailKeys clientId={selectedClient} rows={propositionRows} canEdit={canEdit} />}
+
             {/* Charts Grid - Visualization widgets */}
             <div ref={gridRef} className={styles.chartsGrid}>
               {widgets.filter(w => w.type !== 'stat' && w.type !== 'wishlist').map(widget => (
@@ -3578,7 +3589,18 @@ export default function AnalyticsPage() {
               <span style={{ fontSize: '18px' }}>📦</span>
               <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#1e293b', margin: 0 }}>Proposition Comparison</h3>
               <span style={{ fontSize: '12px', color: '#94a3b8', marginLeft: 'auto' }}>
-                {propositionRows.length} products · click column headers to sort
+                {tableRows.length} products · click column headers to sort
+                {retailProductCount > 0 && (
+                  <>
+                    {' · '}
+                    <button
+                      onClick={() => setShowRetailProducts(v => !v)}
+                      style={{ background: 'none', border: 'none', padding: 0, fontSize: '12px', color: '#b8232f', cursor: 'pointer' }}
+                    >
+                      {showRetailProducts ? 'hide retail keys' : 'show retail keys'}
+                    </button>
+                  </>
+                )}
               </span>
             </div>
             <div style={{ overflowX: 'auto' }}>
@@ -3618,7 +3640,7 @@ export default function AnalyticsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[...propositionRows]
+                  {[...tableRows]
                     .sort((a, b) => {
                       const av = a[propositionSortKey as keyof typeof a]
                       const bv = b[propositionSortKey as keyof typeof b]
@@ -3688,7 +3710,7 @@ export default function AnalyticsPage() {
                       {propositionRows.reduce((s, r) => s + r.net_units, 0).toLocaleString()}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#2563eb' }}>
-                      {propositionRows.reduce((s, r) => s + (r.activations || 0), 0).toLocaleString()}
+                      {tableRows.reduce((s, r) => s + (r.activations || 0), 0).toLocaleString()}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#16a34a' }}>
                       ${propositionRows.reduce((s, r) => s + r.net_revenue, 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}

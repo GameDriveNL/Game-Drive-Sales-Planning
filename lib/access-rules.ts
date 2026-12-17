@@ -107,6 +107,7 @@ export const CLIENT_RULES: Record<string, Partial<Record<Method, ClientRule>>> =
   'steam-wishlists': { GET: BY_GAME_OR_CLIENT, POST: IMPORT_ROWS, DELETE: byId('wishlist') },
   'steam-bundles': { GET: BY_GAME_OR_CLIENT, POST: IMPORT_ROWS, DELETE: byId('bundle') },
   'annotations': { GET: BY_CLIENT, POST: BY_CLIENT, DELETE: byId('chart_annotation') },
+  'retail-regions': { GET: BY_CLIENT, POST: BY_CLIENT },
 
   // PR coverage
   'campaign-attributions': {
