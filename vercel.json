@@ -98,7 +98,7 @@
     },
     {
       "path": "/api/cron/tiktok-profile-poll",
-      "schedule": "0 3 * * *"
+      "schedule": "48 18 * * *"
     },
     {
       "path": "/api/cron/creator-graph-expand",
