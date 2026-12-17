@@ -12,6 +12,7 @@
  */
 import { getServerSupabase } from '@/lib/supabase'
 import { checkApifyCredits } from '@/lib/apify-utils'
+import { claudeRoutineIsRunning } from '@/lib/claude-routine'
 
 export type UsageLevel = 'ok' | 'near' | 'over' | 'unknown'
 
@@ -138,6 +139,11 @@ async function checkRecentLimits(): Promise<ServiceStatus[]> {
 }
 
 export async function checkAllServices(): Promise<ServiceStatus[]> {
-  const [apify, tavily, limits] = await Promise.all([checkApify(), checkTavily(), checkRecentLimits()])
-  return [apify, tavily, ...limits]
+  const [apify, tavily, limits, claude] = await Promise.all([checkApify(), checkTavily(), checkRecentLimits(), claudeRoutineIsRunning()])
+  const all = [apify, tavily, ...limits]
+  if (!claude) return all
+  // While Claude does the scoring and press search, running out of these two is nothing to act on
+  return all.map(s => s.service === 'tavily' || s.service === 'gemini-api'
+    ? { ...s, level: 'ok' as const, detail: 'Not needed at the moment: the daily Claude routine does this work.' }
+    : s)
 }
