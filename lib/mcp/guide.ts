@@ -35,6 +35,13 @@ GameDrive is Game Drive's platform for planning game sales and tracking press co
 - If something is broken or missing, offer to put it on the Feedback board with create_feedback.
 `
 
+/**
+ * What gets pasted into the Claude scheduled task. It only points at the real instructions
+ * (DAILY_ROUTINE, served by the get_daily_routine tool), so changing them here changes every
+ * team's routine on the next deploy, with nothing to re-paste.
+ */
+export const ROUTINE_STUB = `You are running GameDrive's daily press coverage routine, on your own, with nobody watching. Call the GameDrive tool get_daily_routine and carry out exactly what it says, step by step. Do not ask questions. If you cannot call that tool, stop and say so.`
+
 export const DAILY_ROUTINE = `You are running GameDrive's daily press coverage routine, on your own, with nobody watching. Use the GameDrive tools and web search. Do not ask questions.
 
 1. SCORE WHAT THE SCANNERS FOUND

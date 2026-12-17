@@ -30,7 +30,9 @@ export async function GET(request: NextRequest) {
     const { data } = await db.from('user_profiles').select('id, email, display_name').in('id', ids)
     for (const p of data || []) names[p.id] = p.display_name || p.email
   }
+  const { data: routine } = await db.from('service_settings').select('value').eq('key', 'claude_routine_last_run').maybeSingle()
   return NextResponse.json({
+    routine: (routine?.value as { at?: string; summary?: string } | null) || null,
     connections: (t.data || []).map(r => ({ ...r, person: names[r.user_id] || '' })),
     activity: (a.data || []).map(r => ({ ...r, person: names[r.user_id] || '' })),
   })

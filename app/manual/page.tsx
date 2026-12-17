@@ -275,7 +275,7 @@ const SECTIONS: Section[] = [
       { kind: 'h3', text: 'Disconnecting' },
       { kind: 'p', text: 'Settings, then Claude, lists your connection and the changes made from Claude. Press Disconnect to cut it off. Superadmins see and can disconnect everyone.' },
       { kind: 'h3', text: 'The daily routine' },
-      { kind: 'p', text: 'Claude can score new coverage and search the web for missed articles every day. Settings, then Claude, has the task to paste into Claude. While it runs, GameDrive pauses its own Gemini scoring and Tavily search, and switches them back on if it misses 36 hours.' },
+      { kind: 'p', text: 'Claude can score new coverage and search the web for missed articles every day. Settings, then Claude, has the click by click steps and shows when it last ran. The task you create only points at instructions kept in GameDrive, so improvements reach you without pasting anything. While it runs, GameDrive pauses its own Gemini scoring and Tavily search, and switches them back on if it misses 36 hours.' },
     ],
   },
   {

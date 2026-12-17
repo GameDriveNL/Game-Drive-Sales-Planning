@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { DAILY_ROUTINE } from '@/lib/mcp/guide'
+import { DAILY_ROUTINE, ROUTINE_STUB } from '@/lib/mcp/guide'
 import { useAuth } from '@/lib/auth-context'
 import styles from './claude.module.css'
 
@@ -27,6 +27,7 @@ export default function ClaudeSettingsPage() {
   const [link, setLink] = useState('')
   const [connections, setConnections] = useState<Connection[]>([])
   const [activity, setActivity] = useState<Activity[]>([])
+  const [routine, setRoutine] = useState<{ at?: string; summary?: string } | null>(null)
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
@@ -36,6 +37,7 @@ export default function ClaudeSettingsPage() {
     setError('')
     setConnections(data.connections)
     setActivity(data.activity)
+    setRoutine(data.routine || null)
   }, [])
 
   useEffect(() => {
@@ -80,18 +82,27 @@ export default function ClaudeSettingsPage() {
 
       <section className={styles.card}>
         <h2>Let Claude do the daily scoring and press search</h2>
+        <p className={routine?.at && Date.now() - Date.parse(routine.at) < 36 * 3600 * 1000 ? styles.statusOk : styles.status}>
+          {routine?.at
+            ? <><strong>Last ran {when(routine.at)}.</strong> {routine.summary}</>
+            : <><strong>Has not run yet.</strong> This line fills in when the routine finishes its first run.</>}
+        </p>
         <ol className={styles.steps}>
           <li>Connect Claude first (above), with an account that works on all clients.</li>
           <li>Open <a href="https://claude.ai/code/routines" target="_blank" rel="noreferrer">claude.ai/code/routines</a>. Click <strong>New</strong> (top right), then <strong>Set up manually</strong>.</li>
           <li>Name it <em>GameDrive daily coverage</em>.</li>
-          <li>Copy this into <strong>Instructions</strong>.
-            <div className={styles.routine}><pre>{DAILY_ROUTINE}</pre><Copy text={DAILY_ROUTINE} /></div>
+          <li>Copy this into <strong>Instructions</strong>. It only tells Claude to read its instructions from GameDrive, so when we improve them you have nothing to paste again.
+            <div className={styles.routine}><pre>{ROUTINE_STUB}</pre><Copy text={ROUTINE_STUB} /></div>
           </li>
           <li>Next to <strong>Trigger</strong> pick <strong>Schedule</strong>, <strong>Daily</strong> and <strong>7:00 AM</strong>. Leave <strong>Repository</strong> on <strong>None</strong>.</li>
           <li>Open <strong>Advanced settings</strong>. Under <strong>Connectors</strong>, click the <strong>X</strong> next to everything except <strong>GameDrive</strong>. Claude adds all of your connectors by default, and this task reads web pages all day, so it should not be able to touch your email or anything else.</li>
-          <li>Click <strong>Create</strong>. Open the task and click <strong>Run now</strong>. It takes about 15 minutes.</li>
-          <li>It worked if new coverage shows up as approved or rejected in <a href="/coverage/feed">PR Coverage</a>. From then on it runs by itself every morning.</li>
+          <li>Click <strong>Create</strong>, open the task and click <strong>Run now</strong>. Do this first run by hand before you rely on the schedule. It takes about 15 minutes.</li>
+          <li>Check the line at the top of this box. It should say it ran just now and how many pieces it scored. If it still says it has not run, open the run in Claude. If it stopped to ask permission for a GameDrive tool, allow it, then click <strong>Run now</strong> again.</li>
         </ol>
+        <details className={styles.more}>
+          <summary>What the routine does</summary>
+          <pre>{DAILY_ROUTINE}</pre>
+        </details>
         <p className={styles.note}>While it runs each day, GameDrive pauses its own Gemini scoring and Tavily search. If it stops for 36 hours, they switch back on by themselves.</p>
       </section>
 

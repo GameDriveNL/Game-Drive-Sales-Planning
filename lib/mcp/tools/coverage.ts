@@ -1,5 +1,6 @@
 import { applyScoreResult, SENTIMENT_VALUES, STORED_TYPES } from '@/lib/coverage-scoring'
 import { markClaudeRoutineRun } from '@/lib/claude-routine'
+import { DAILY_ROUTINE } from '@/lib/mcp/guide'
 import { matchesGameBlacklist } from '@/lib/coverage-confidence'
 import { inferTerritory } from '@/lib/territory'
 import { bool, callRoute, checkDate, date, db, gameClient, list, need, num, obj, pick, requireClient, str, ToolError, type Args, type Tool } from '@/lib/mcp/core'
@@ -258,6 +259,17 @@ export const coverageTools: Tool[] = [
         }
       }
       return { saved_by_status: result, failed: failed.length ? failed : undefined }
+    },
+  },
+  {
+    name: 'get_daily_routine',
+    title: 'The daily routine instructions',
+    kind: 'read',
+    needs: ['pr_coverage', 'view'],
+    description: 'The step by step instructions for the scheduled daily routine (score new coverage, look for missed press, check in). The scheduled task calls this first and follows what it says, so the instructions can be changed here without editing the task.',
+    run: async (_args, me) => {
+      need(me, 'pr_coverage', 'view')
+      return { instructions: DAILY_ROUTINE }
     },
   },
   {
