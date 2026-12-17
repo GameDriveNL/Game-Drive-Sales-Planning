@@ -82,11 +82,15 @@ export default function ClaudeSettingsPage() {
         <h2>Let Claude do the daily scoring and press search</h2>
         <ol className={styles.steps}>
           <li>Connect Claude first (above), with an account that works on all clients.</li>
-          <li>Open <a href="https://claude.ai/code/routines" target="_blank" rel="noreferrer">claude.ai/code/routines</a> and click <strong>New task</strong>.</li>
-          <li>Under <strong>Trigger</strong> pick <strong>Schedule</strong>, daily. Leave Repository empty and check GameDrive is under Connectors.</li>
-          <li>Paste this as the prompt, click <strong>Create</strong>, then <strong>Run now</strong> to try it.
+          <li>Open <a href="https://claude.ai/code/routines" target="_blank" rel="noreferrer">claude.ai/code/routines</a>. Click <strong>New</strong> (top right), then <strong>Set up manually</strong>.</li>
+          <li>Name it <em>GameDrive daily coverage</em>.</li>
+          <li>Copy this into <strong>Instructions</strong>.
             <div className={styles.routine}><pre>{DAILY_ROUTINE}</pre><Copy text={DAILY_ROUTINE} /></div>
           </li>
+          <li>Next to <strong>Trigger</strong> pick <strong>Schedule</strong>, <strong>Daily</strong> and <strong>7:00 AM</strong>. Leave <strong>Repository</strong> on <strong>None</strong>.</li>
+          <li>Open <strong>Advanced settings</strong>. Under <strong>Connectors</strong>, click the <strong>X</strong> next to everything except <strong>GameDrive</strong>. Claude adds all of your connectors by default, and this task reads web pages all day, so it should not be able to touch your email or anything else.</li>
+          <li>Click <strong>Create</strong>. Open the task and click <strong>Run now</strong>. It takes about 15 minutes.</li>
+          <li>It worked if new coverage shows up as approved or rejected in <a href="/coverage/feed">PR Coverage</a>. From then on it runs by itself every morning.</li>
         </ol>
         <p className={styles.note}>While it runs each day, GameDrive pauses its own Gemini scoring and Tavily search. If it stops for 36 hours, they switch back on by themselves.</p>
       </section>
