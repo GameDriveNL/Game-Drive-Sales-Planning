@@ -1,6 +1,7 @@
 /**
  * Steam sells retail keys as their own products and puts the region in the product name, e.g.
  * "We Were Here Too - Retail (ROW)", "shapez 2 (Retail Region 4 - China)", "Verdun Retail".
+ * Some leave the word out and are just "shapez 2 (Region 2)".
  * This reads the game and the region back out of the name.
  */
 export interface RetailProduct {
@@ -25,7 +26,7 @@ const KNOWN: Record<string, string> = {
 }
 
 export function parseRetailProduct(name: string): RetailProduct | null {
-  if (!/\bretail\b/i.test(name)) return null
+  if (!/\bretail\b|\(region\s*\d+\)\s*$/i.test(name)) return null
   const brackets = name.match(/\(([^()]*)\)\s*$/)
   const inside = brackets ? brackets[1] : ''
   const before = brackets ? name.slice(0, brackets.index) : name
