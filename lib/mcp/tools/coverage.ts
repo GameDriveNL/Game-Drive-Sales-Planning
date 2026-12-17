@@ -230,9 +230,11 @@ export const coverageTools: Tool[] = [
       need(me, 'pr_coverage', 'edit')
       const scores = args.scores as Args[]
       if (!Array.isArray(scores) || !scores.length || scores.length > 150) throw new ToolError('Give between 1 and 150 scores.')
+      // One mistyped id must not fail the whole batch: skip it and say which one it was.
+      const isUuid = (v: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v))
       const { data, error } = await db().from('coverage_items')
         .select('id, title, url, territory, coverage_type, review_score, monthly_unique_visitors, client_id, game_id, approval_status, source_metadata, relevance_score, game:games(name), outlet:outlets(id, name, domain, tier, monthly_unique_visitors)')
-        .in('id', scores.map(s => String(s.id)))
+        .in('id', scores.filter(s => isUuid(s.id)).map(s => String(s.id)))
       if (error) throw new ToolError(error.message)
       const byId = new Map(((data || []) as Args[]).map(r => [r.id as string, r]))
       for (const row of Array.from(byId.values())) requireClient(me, row.client_id)
@@ -240,6 +242,7 @@ export const coverageTools: Tool[] = [
       const failed: { id: string; why: string }[] = []
       for (const s of scores) {
         const row = byId.get(String(s.id))
+        if (!isUuid(s.id)) { failed.push({ id: s.id, why: 'not a coverage id: copy the id exactly as given' }); continue }
         if (!row) { failed.push({ id: s.id, why: 'no coverage with this id' }); continue }
         if (row.relevance_score !== null) { failed.push({ id: s.id, why: 'already scored' }); continue }
         if (typeof s.relevance_score !== 'number') { failed.push({ id: s.id, why: 'relevance_score must be a number' }); continue }
