@@ -6,7 +6,7 @@
     },
     {
       "path": "/api/cron/rss-scan",
-      "schedule": "16 * * * *"
+      "schedule": "0 * * * *"
     },
     {
       "path": "/api/cron/tavily-scan",
@@ -42,7 +42,7 @@
     },
     {
       "path": "/api/cron/coverage-dedup",
-      "schedule": "16 * * * *"
+      "schedule": "25 * * * *"
     },
     {
       "path": "/api/cron/sullygnome-scan",
