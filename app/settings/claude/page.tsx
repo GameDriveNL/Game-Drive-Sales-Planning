@@ -58,11 +58,12 @@ export default function ClaudeSettingsPage() {
           <li>Copy this link.
             <div className={styles.linkRow}><code>{link}</code><Copy text={link} /></div>
           </li>
-          <li>Open <a href="https://claude.ai/settings/connectors" target="_blank" rel="noreferrer">claude.ai, Settings, Connectors</a> and click <strong>Add custom connector</strong>. On a Claude Team plan, an owner does this once for everyone.</li>
-          <li>Name it <strong>GameDrive</strong>, paste the link, click <strong>Add</strong>.</li>
+          <li>Open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">claude.ai/customize/connectors</a>, click <strong>+ Add</strong>, then <strong>Add custom connector</strong>.</li>
+          <li>Paste the link, click <strong>Continue</strong>, then <strong>Add</strong>.</li>
           <li>Click <strong>Connect</strong>. GameDrive opens. Sign in as yourself and click <strong>Allow</strong>.</li>
           <li>Start a chat and ask: <em>What can you do in GameDrive?</em></li>
         </ol>
+        <p className={styles.note}>On a Claude Team plan an owner adds it once for everyone, at <a href="https://claude.ai/admin-settings/connectors" target="_blank" rel="noreferrer">claude.ai/admin-settings/connectors</a> (<strong>Add</strong>, <strong>Custom</strong>, <strong>Web</strong>). Everyone else only does the Connect step.</p>
       </section>
 
       <section className={styles.card}>
@@ -81,8 +82,9 @@ export default function ClaudeSettingsPage() {
         <h2>Let Claude do the daily scoring and press search</h2>
         <ol className={styles.steps}>
           <li>Connect Claude first (above), with an account that works on all clients.</li>
-          <li>In Claude, create a scheduled task that runs every day. Turn on web search and the GameDrive connector for it.</li>
-          <li>Paste this as the task.
+          <li>Open <a href="https://claude.ai/code/routines" target="_blank" rel="noreferrer">claude.ai/code/routines</a> and click <strong>New task</strong>.</li>
+          <li>Under <strong>Trigger</strong> pick <strong>Schedule</strong>, daily. Leave Repository empty and check GameDrive is under Connectors.</li>
+          <li>Paste this as the prompt, click <strong>Create</strong>, then <strong>Run now</strong> to try it.
             <div className={styles.routine}><pre>{DAILY_ROUTINE}</pre><Copy text={DAILY_ROUTINE} /></div>
           </li>
         </ol>

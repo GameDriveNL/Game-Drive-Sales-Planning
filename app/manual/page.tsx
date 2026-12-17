@@ -265,8 +265,8 @@ const SECTIONS: Section[] = [
       { kind: 'h3', text: 'Connecting' },
       { kind: 'steps', items: [
         'Open Settings, then Claude, and copy the link at the top.',
-        'In claude.ai open Settings, then Connectors, and click Add custom connector. On a Claude Team plan an owner does this once for everyone.',
-        'Name it GameDrive, paste the link and click Add.',
+        'Open claude.ai/customize/connectors, click + Add, then Add custom connector. On a Claude Team plan an owner adds it once for everyone in Organization settings, then Connectors.',
+        'Paste the link, click Continue, then Add.',
         'Click Connect, sign in to GameDrive as yourself and click Allow.',
       ]},
       { kind: 'h3', text: 'Disconnecting' },

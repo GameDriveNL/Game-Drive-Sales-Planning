@@ -37,7 +37,8 @@
   gap: 10px;
 }
 
-.steps a {
+.steps a,
+.note a {
   color: #b8232f;
 }
 
