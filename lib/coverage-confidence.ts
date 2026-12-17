@@ -53,6 +53,13 @@ function containsWord(haystack: string, needle: string): boolean {
   return new RegExp(`(^| )${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`).test(h)
 }
 
+/** True when the alias is the game's name minus its sequel number */
+function isEarlierGameName(alias: string, primaryGameName: string): boolean {
+  const name = normalize(primaryGameName)
+  const base = name.replace(/ (\d+|ii|iii|iv)$/, '')
+  return base !== name && normalize(alias) === base
+}
+
 export function scoreConfidence(input: ConfidenceInput): ConfidenceResult {
   const { title, description, primaryGameName, aliasKeywords } = input
   const titleHasPrimary = containsWord(title, primaryGameName)
@@ -80,7 +87,7 @@ export function scoreConfidence(input: ConfidenceInput): ConfidenceResult {
   // Title-aliased? (Some games have a shorthand or compound title — accept
   // as GOOD if any alias appears in the title.)
   for (const alias of aliasKeywords) {
-    if (alias === primaryGameName) continue
+    if (alias === primaryGameName || isEarlierGameName(alias, primaryGameName)) continue
     if (containsWord(title, alias)) {
       return {
         tier: 'GOOD',
@@ -89,6 +96,18 @@ export function scoreConfidence(input: ConfidenceInput): ConfidenceResult {
         matchedKeyword: alias,
         matchLocation: 'title',
       }
+    }
+  }
+
+  // "Escape Simulator" as a keyword for "Escape Simulator 2" also matches the first game
+  const earlier = aliasKeywords.find(alias => isEarlierGameName(alias, primaryGameName) && containsWord(title, alias))
+  if (earlier) {
+    return {
+      tier: 'WEAK',
+      approvalStatus: 'pending_review',
+      reason: `title says "${earlier}" without the sequel number, could be the earlier game`,
+      matchedKeyword: earlier,
+      matchLocation: 'title',
     }
   }
 

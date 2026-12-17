@@ -6,7 +6,8 @@
  * For every TikTok creator seen covering a PR tracked game (tiktok_poll_creators)
  * we read their recent videos from TikTok's public embed page. The normal profile
  * page no longer contains the video list. Recent videos whose caption matches a
- * game the creator has covered are added as coverage.
+ * game the creator has covered are added as coverage: auto approved if the
+ * creator already has approved coverage of that game, otherwise for review.
  *
  * Free, no Apify, no key.
  *
@@ -109,10 +110,10 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ error: 'Could not load the creator list' }, { status: 500 })
   }
-  type Meta = { handle: string; gameIds: Set<string> }
+  type Meta = { handle: string; gameIds: Set<string>; approvedGameIds: Set<string> }
   const handles = new Map<string, Meta>()
-  for (const [handle, gameIds] of Object.entries((watched || {}) as Record<string, string[]>)) {
-    handles.set(handle, { handle, gameIds: new Set(gameIds) })
+  for (const [handle, c] of Object.entries((watched || {}) as Record<string, { games: string[]; approved: string[] }>)) {
+    handles.set(handle, { handle, gameIds: new Set(c.games), approvedGameIds: new Set(c.approved) })
   }
 
   // Each day takes the next HANDLES_PER_RUN creators, wrapping round
@@ -204,7 +205,9 @@ export async function GET(request: NextRequest) {
           const standing = standings.get(standingKey)
           if (standing === 'skip') continue
           if (await matchesGameBlacklist(supabase, gameId, v.description || '')) continue
-          const approvalStatus = standing === 'review' ? 'pending_review' as const : conf.approvalStatus
+          // Captions are loose (Gallipoli is also a town with nightclubs), so only
+          // creators already approved for this game are auto approved
+          const approvalStatus = standing === 'review' || !meta.approvedGameIds.has(gameId) ? 'pending_review' as const : conf.approvalStatus
           if (stalk === undefined) stalk = await stalkTikTokUser(h)
           const followers = stalk?.followerCount ?? null
           const displayName = stalk?.displayName || h
