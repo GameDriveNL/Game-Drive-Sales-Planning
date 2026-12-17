@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/fetch-all-rows'
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import Parser from 'rss-parser'
@@ -147,18 +148,21 @@ export async function GET(request: Request) {
     if (authError) return authError
 
     // 1. Fetch all active RSS sources with their linked outlets
-    const { data: sources, error: srcErr } = await supabase
-      .from('coverage_sources')
-      .select('*, outlet:outlets(id, tier, monthly_unique_visitors, is_priority)')
-      .eq('source_type', 'rss')
-      .eq('is_active', true)
-
-    if (srcErr) {
+    let sources: CoverageSource[]
+    try {
+      sources = await fetchAllRows<CoverageSource>((from, to) => supabase
+        .from('coverage_sources')
+        .select('*, outlet:outlets(id, tier, monthly_unique_visitors, is_priority)')
+        .eq('source_type', 'rss')
+        .eq('is_active', true)
+        .order('id')
+        .range(from, to))
+    } catch (srcErr) {
       console.error('[RSS Scan] Failed to fetch sources:', srcErr)
       return NextResponse.json({ error: 'Failed to fetch sources' }, { status: 500 })
     }
 
-    if (!sources || sources.length === 0) {
+    if (sources.length === 0) {
       return NextResponse.json({ message: 'No active RSS sources', stats: { scanned: 0, found: 0, inserted: 0 } })
     }
 

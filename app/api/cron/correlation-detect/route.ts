@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { verifyCronAuth } from '@/lib/cron-auth'
+import { fetchAllRows } from '@/lib/fetch-all-rows'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,13 +37,18 @@ export async function GET(request: NextRequest) {
       .limit(200)
 
     if (recentMentions && recentMentions.length > 0) {
-      // Get existing candidates to avoid duplicates
-      const { data: existingCandidates } = await db
-        .from('correlation_candidates')
-        .select('coverage_item_id')
-        .not('coverage_item_id', 'is', null)
-
-      const existingItemIds = new Set((existingCandidates || []).map(c => c.coverage_item_id))
+      // Which of these mentions already have a suggestion. Asked by id: reading the
+      // whole table is cut at 1000 rows, and then everything past it is suggested again.
+      const existingItemIds = new Set<string>()
+      const mentionIds = recentMentions.map(m => m.id as string)
+      for (let i = 0; i < mentionIds.length; i += 100) {
+        const { data: existingCandidates, error: existingErr } = await db
+          .from('correlation_candidates')
+          .select('coverage_item_id')
+          .in('coverage_item_id', mentionIds.slice(i, i + 100))
+        if (existingErr) throw new Error(`existing suggestion lookup failed: ${existingErr.message}`)
+        for (const c of existingCandidates || []) existingItemIds.add(c.coverage_item_id as string)
+      }
 
       // Daily net units per game, loaded once per game for the whole span.
       // The old code queried unified_performance_view for game_id / net_units
@@ -64,20 +70,24 @@ export async function GET(request: NextRequest) {
         if (dates.length === 0) continue
         const spanStart = new Date(new Date(dates.reduce((a, b) => (a < b ? a : b))).getTime() - WINDOW_DAYS * 86400000).toISOString().split('T')[0]
         const spanEnd = new Date(new Date(dates.reduce((a, b) => (a > b ? a : b))).getTime() + WINDOW_DAYS * 86400000).toISOString().split('T')[0]
-        const { data: rows, error: salesErr } = await db
-          .from('steam_sales')
-          .select('sale_date, units_sold')
-          .eq('client_id', g.client_id)
-          .eq('app_name', g.name)
-          .gte('sale_date', spanStart)
-          .lte('sale_date', spanEnd)
-          .limit(20000)
-        if (salesErr) {
-          console.error(`[correlation-detect] sales query failed for ${g.name}:`, salesErr.message)
+        let rows: Array<{ sale_date: string; units_sold: unknown }>
+        try {
+          rows = await fetchAllRows((from, to) => db
+            .from('steam_sales')
+            .select('sale_date, units_sold')
+            .eq('client_id', g.client_id)
+            .eq('app_name', g.name)
+            .gte('sale_date', spanStart)
+            .lte('sale_date', spanEnd)
+            .order('sale_date')
+            .order('id')
+            .range(from, to))
+        } catch (salesErr) {
+          console.error(`[correlation-detect] sales query failed for ${g.name}:`, salesErr)
           continue
         }
         const perDay = new Map<string, number>()
-        for (const r of rows || []) {
+        for (const r of rows) {
           perDay.set(r.sale_date as string, (perDay.get(r.sale_date as string) || 0) + (Number(r.units_sold) || 0))
         }
         dailyUnitsByGame.set(g.id, perDay)

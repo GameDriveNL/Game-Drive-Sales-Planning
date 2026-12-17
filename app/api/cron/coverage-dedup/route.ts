@@ -85,6 +85,10 @@ function titleSimilarity(a: string, b: string): number {
 // Title similarity threshold for considering articles duplicates
 const TITLE_SIMILARITY_THRESHOLD = 0.85
 
+// Only articles get syndicated. Two videos or posts with the same title are two
+// pieces of coverage (other creators, other episodes), so these are never grouped.
+const NEVER_DUPLICATES = new Set(['youtube', 'twitter', 'tiktok', 'twitch', 'instagram', 'reddit', 'sullygnome'])
+
 // GET /api/cron/coverage-dedup — Detect and group duplicate/syndicated coverage items
 export async function GET(request: NextRequest) {
   const authError = verifyCronAuth(request)
@@ -96,7 +100,7 @@ export async function GET(request: NextRequest) {
     // Fetch recent approved items without a duplicate group (unprocessed)
     const { data: items, error } = await supabase
       .from('coverage_items')
-      .select('id, title, url, publish_date, client_id, game_id, outlet_id, monthly_unique_visitors')
+      .select('id, title, url, source_type, publish_date, client_id, game_id, outlet_id, monthly_unique_visitors')
       .is('duplicate_group_id', null)
       .in('approval_status', ['auto_approved', 'manually_approved', 'pending_review'])
       .order('publish_date', { ascending: false })
@@ -107,13 +111,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: 'No unprocessed items to check' })
     }
 
-    // Also fetch items that already have groups (to match against)
+    // Also fetch the most recent articles that already have groups (to match against)
     const { data: groupedItems } = await supabase
       .from('coverage_items')
       .select('id, title, url, publish_date, client_id, duplicate_group_id, is_original, monthly_unique_visitors')
       .not('duplicate_group_id', 'is', null)
-      .order('publish_date', { ascending: true })
-      .limit(2000)
+      .or(`source_type.is.null,source_type.not.in.(${Array.from(NEVER_DUPLICATES).join(',')})`)
+      .order('publish_date', { ascending: false, nullsFirst: false })
+      .limit(1000)
 
     const existingGrouped = groupedItems || []
 
@@ -144,6 +149,15 @@ export async function GET(request: NextRequest) {
       const itemTitle = String(i.title || '')
       const itemClientId = String(i.client_id)
       const normUrl = normalizeUrl(itemUrl)
+
+      if (NEVER_DUPLICATES.has(String(i.source_type))) {
+        await supabase
+          .from('coverage_items')
+          .update({ duplicate_group_id: itemId, is_original: true })
+          .eq('id', itemId)
+        newGroups++
+        continue
+      }
 
       // Step 1: Check URL match
       let matchedGroupId: string | null = null
@@ -177,6 +191,7 @@ export async function GET(request: NextRequest) {
         for (const other of items) {
           const o = other as Record<string, unknown>
           if (String(o.id) === itemId) continue
+          if (NEVER_DUPLICATES.has(String(o.source_type))) continue
           if (String(o.client_id) !== itemClientId) continue
 
           const sim = titleSimilarity(itemTitle, String(o.title || ''))
