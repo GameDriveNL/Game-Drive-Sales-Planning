@@ -2,10 +2,10 @@ import { looksLikeLimit, recordServiceLimit } from '@/lib/service-limits'
 /**
  * YouTube Data API v3 wrapper.
  *
- * Free quota: 10,000 units/day per project. A search.list call costs 100
- * units, so we get ~100 keyword searches/day across all games. With 7
- * PR-tracked games × 4 keyword variants = 28 searches/day, well within
- * budget — leaves headroom to expand to twice-daily or higher result caps.
+ * Free quota per project per day: search.list has its own limit of 100 calls
+ * (every page is a call), and the other endpoints used here share 10,000 units.
+ * More search quota cannot be bought. The scheduled scan's share is set in
+ * lib/youtube-search-plan.ts.
  *
  * Why this exists alongside the Apify YouTube scanner:
  *   - When Apify monthly cap hits zero, the Apify scanner skips (correctly,
@@ -82,7 +82,7 @@ export async function resolveChannelId(apiKey: string, channelUrl: string): Prom
 export async function searchVideos(
   apiKey: string,
   opts: YouTubeSearchOpts
-): Promise<{ items: YouTubeSearchResult[]; nextPageToken: string | null }> {
+): Promise<{ items: YouTubeSearchResult[]; nextPageToken: string | null; limited?: boolean }> {
   const params = new URLSearchParams({
     part: 'snippet',
     type: 'video',
@@ -109,8 +109,9 @@ export async function searchVideos(
     if (!res.ok) {
       const txt = await res.text()
       console.warn(`[yt-data-api] HTTP ${res.status} for "${opts.query}":`, txt.substring(0, 200))
-      if (looksLikeLimit(res.status, txt)) await recordServiceLimit('youtube', res.status, txt)
-      return { items: [], nextPageToken: null }
+      const limited = looksLikeLimit(res.status, txt)
+      if (limited) await recordServiceLimit('youtube', res.status, txt)
+      return { items: [], nextPageToken: null, limited }
     }
     const data = await res.json() as {
       items?: Array<{

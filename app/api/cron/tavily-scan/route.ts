@@ -49,12 +49,9 @@ function shouldScanNow(source: CoverageSource): boolean {
   const lastRun = new Date(source.last_run_at).getTime()
   const hoursSince = (Date.now() - lastRun) / (1000 * 60 * 60)
   switch (source.scan_frequency) {
-    case 'hourly': return hoursSince >= 0.9
-    case 'every_6h': return hoursSince >= 5.5
-    case 'every_12h': return hoursSince >= 11
-    case 'daily': return hoursSince >= 11 // Allow 2x daily runs (vercel cron at 6AM + 6PM)
     case 'weekly': return hoursSince >= 167
-    default: return hoursSince >= 11
+    // Once a day at most: this is the paid search, and it has to fit the free plan
+    default: return hoursSince >= 20
   }
 }
 
@@ -72,6 +69,29 @@ function normalizeUrl(url: string): string {
     return normalized
   } catch {
     return url.trim()
+  }
+}
+
+// Credits kept back for searches people start by hand (Retroactive Search, a new game's
+// first backfill). The schedule stops spending once the plan has this little left.
+const CREDITS_RESERVED = 150
+const QUERIES_PER_SOURCE = 3 // basic depth, 1 credit each
+
+// True when the Tavily plan has no room left for scheduled searches. If usage cannot be
+// read the scan runs: Tavily itself refuses calls once the plan is used up.
+async function scheduledBudgetSpent(apiKey: string): Promise<boolean> {
+  try {
+    const res = await fetch('https://api.tavily.com/usage', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!res.ok) return false
+    const json = await res.json() as { account?: { plan_usage?: number; plan_limit?: number | null } }
+    const limit = Number(json.account?.plan_limit ?? 0)
+    const used = Number(json.account?.plan_usage ?? 0)
+    return limit > 0 && used >= limit - CREDITS_RESERVED
+  } catch {
+    return false
   }
 }
 
@@ -97,6 +117,13 @@ export async function GET(request: Request) {
       return NextResponse.json({ message: 'Tavily API key not configured', stats: { scanned: 0 } })
     }
 
+    if (await scheduledBudgetSpent(keyData.api_key)) {
+      return NextResponse.json({
+        message: `Tavily plan is within ${CREDITS_RESERVED} credits of its limit, scheduled search paused until it resets`,
+        stats: { scanned: 0, budget_reached: true }
+      })
+    }
+
     const tvly = tavily({ apiKey: keyData.api_key })
 
     // 2. Fetch active Tavily sources
@@ -118,7 +145,8 @@ export async function GET(request: Request) {
     const allKeywords = (keywords || []) as Keyword[]
     const blacklistGlobal = allKeywords.filter(k => k.keyword_type === 'blacklist').map(k => k.keyword.toLowerCase())
 
-    const { data: games } = await supabase.from('games').select('id, name, client_id')
+    const { data: games } = await supabase.from('games').select('id, name, client_id, pr_tracking_enabled')
+    const prGameIds = new Set((games || []).filter(g => g.pr_tracking_enabled).map(g => g.id))
 
     // Auto-provision: create Tavily sources for games that don't have one
     let autoProvisioned = 0
@@ -179,7 +207,11 @@ export async function GET(request: Request) {
     // Without this, slice(0, 8) below deterministically picked the same 8 oldest sources every
     // run, starving newer ones — 11 of 26 active Tavily sources had last_run_at: null because
     // they always lost the batch race to longer-tenured rows.
+    // Paid search runs only for games with PR tracking on. The free scanners (RSS, Google
+    // News, Twitch and so on) keep following the other games. A source with no game is
+    // skipped too: its results cannot be linked to a game and were thrown away.
     const dueForScan = (sources as CoverageSource[])
+      .filter(s => s.game_id !== null && prGameIds.has(s.game_id))
       .filter(shouldScanNow)
       .sort((a, b) => {
         if (!a.last_run_at && !b.last_run_at) return 0
@@ -257,7 +289,7 @@ export async function GET(request: Request) {
 
     for (const source of batch) {
       // Time guard
-      if (Date.now() - startTime > 45000) {
+      if (Date.now() - startTime > 230000) {
         console.log('[Tavily Scan] Approaching time limit, stopping early')
         break
       }
@@ -310,7 +342,8 @@ export async function GET(request: Request) {
               (Date.now() - new Date(new Date().getUTCFullYear(), 0, 0).getTime()) / 86400000
             )
             const rotatedLangQuery = langQueries[dayOfYear % langQueries.length]
-            searchQueries.push(rotatedLangQuery)
+            // Keep the language query inside the per-source query budget
+            searchQueries.splice(QUERIES_PER_SOURCE - 1, 0, rotatedLangQuery)
           }
         } else if (sourceKeywords.length > 0) {
           // No game linked — use keywords directly
@@ -333,11 +366,9 @@ export async function GET(request: Request) {
 
         const newItems: Array<Record<string, unknown>> = []
 
-        // Recall boost: was 2 queries / 45s budget. Now 4 queries / 90s and
-        // EVERY query gets `advanced` depth + 25 results. Cost roughly doubles
-        // per run but recall should ~2x toward the 33% → 60-70% range
-        // Stephanie is asking for.
-        const queriesToRun = searchQueries.slice(0, 4)
+        // 3 basic searches per game per day is about 650 credits a month for 7 games,
+        // which fits Tavily's free 1,000. Advanced depth costs double.
+        const queriesToRun = searchQueries.slice(0, QUERIES_PER_SOURCE)
         const sourceStart = Date.now()
         for (let qi = 0; qi < queriesToRun.length; qi++) {
           const query = queriesToRun[qi]
@@ -349,7 +380,7 @@ export async function GET(request: Request) {
           try {
             const searchOptions: Record<string, unknown> = {
               maxResults: 25,
-              searchDepth: 'advanced',
+              searchDepth: 'basic',
               includeAnswer: false
             }
 
@@ -360,8 +391,7 @@ export async function GET(request: Request) {
 
             const response = await tvly.search(query, searchOptions)
             stats.searches_made++
-            // All queries now run at advanced depth — ~$0.02 each
-            stats.estimated_cost += 0.02
+            stats.estimated_cost += 0.008
 
             for (const result of (response.results || [])) {
               if (!result.url || !result.title) continue
@@ -524,7 +554,7 @@ export async function GET(request: Request) {
         await supabase.from('coverage_sources').update({
           last_run_at: new Date().toISOString(),
           last_run_status: 'success',
-          last_run_message: `Searched ${Math.min(searchQueries.length, 2)} queries, found ${newItems.length} new items`,
+          last_run_message: `Searched ${queriesToRun.length} queries, found ${newItems.length} new items`,
           items_found_last_run: newItems.length,
           total_items_found: source.total_items_found + newItems.length,
           consecutive_failures: 0
@@ -578,9 +608,9 @@ export async function GET(request: Request) {
       // 9. Cross-game outlet seeding: each newly-discovered outlet might cover
       // other PR-tracked games too. Run one targeted Tavily site: query per
       // (outlet × other_game) pair so a single discovery multiplies across
-      // the portfolio. Cap to top 3 outlets per scan to bound cost.
-      if (keyData?.api_key && (Date.now() - startTime) < 240000) {
-        const seedPromises = newOutlets.slice(0, 3).map(o =>
+      // the portfolio. One outlet per scan, to stay inside the free plan.
+      if ((Date.now() - startTime) < 240000 && !(await scheduledBudgetSpent(keyData.api_key))) {
+        const seedPromises = newOutlets.slice(0, 1).map(o =>
           seedOutletAcrossGames(supabase, o.id, o.domain, o.originatingGameId, keyData.api_key)
             .catch(err => {
               console.warn(`[Tavily Scan] Cross-game seed failed for ${o.domain}:`, err)

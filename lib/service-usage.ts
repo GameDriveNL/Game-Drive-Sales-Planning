@@ -105,14 +105,15 @@ async function checkRecentLimits(): Promise<ServiceStatus[]> {
   try {
     const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
     const { data } = await getServerSupabase()
-      .from('scanner_errors').select('scanner, created_at')
+      .from('scanner_errors').select('scanner, created_at, message')
       .eq('category', 'rate_limit').gte('created_at', since).limit(500)
-    const seen = new Map<string, { n: number; last: string }>()
+    const seen = new Map<string, { n: number; last: string; message: string }>()
     for (const row of data || []) {
       const key = String(row.scanner)
       const at = String(row.created_at)
-      const cur = seen.get(key) || { n: 0, last: '' }
-      seen.set(key, { n: cur.n + 1, last: at > cur.last ? at : cur.last })
+      const cur = seen.get(key) || { n: 0, last: '', message: '' }
+      const newest = at > cur.last
+      seen.set(key, { n: cur.n + 1, last: newest ? at : cur.last, message: newest ? String(row.message || '') : cur.message })
     }
     return Array.from(seen.entries()).map(([scanner, v]) => {
       const meta = labels[scanner] || { label: scanner.split('-').join(' '), link: '' }
@@ -122,6 +123,12 @@ async function checkRecentLimits(): Promise<ServiceStatus[]> {
         level: 'over',
         detail: `Said its quota or rate limit was reached ${v.n} time${v.n === 1 ? '' : 's'} in the last 24 hours. The remaining amount cannot be read from here.`,
         link: meta.link || undefined,
+      }
+      if (scanner === 'gemini-api' && /credits are depleted|"code":\s*402/.test(v.message)) {
+        status.detail = 'The prepaid AI credit is used up, so new coverage is not being scored. Add credit in Google AI Studio (this is not Google storage or Google One). Scoring starts again by itself within 15 minutes.'
+        status.link = 'https://aistudio.google.com/projects'
+      } else if (scanner === 'youtube-api') {
+        status.detail = 'YouTube said the free daily search limit was reached. It resets every day and more cannot be bought.'
       }
       return status
     })

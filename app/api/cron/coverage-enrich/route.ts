@@ -364,8 +364,12 @@ export async function GET(request: NextRequest) {
     let enriched = 0
     let errors = 0
     const errorDetails: string[] = []
+    // Set when Gemini says the credit or quota is gone. Every further call would fail the
+    // same way, so the run stops and the next one (15 minutes later) tries once more.
+    let outOfCredit = false
 
     for (let batchIdx = 0; batchIdx < batches.length; batchIdx++) {
+      if (outOfCredit) break
       const batch = batches[batchIdx]
 
       // Rate limit: wait 4s between Gemini calls (free tier = 15 RPM)
@@ -434,7 +438,12 @@ export async function GET(request: NextRequest) {
         // Batch failed — fall back to processing items individually
         const batchErrMsg = batchErr instanceof Error ? batchErr.message : String(batchErr)
         console.warn(`Batch ${batchIdx + 1} failed (${batchErrMsg}), falling back to individual processing`)
-        if (looksLikeLimit(null, batchErrMsg)) await recordServiceLimit('gemini', null, batchErrMsg)
+        if (looksLikeLimit(null, batchErrMsg)) {
+          await recordServiceLimit('gemini', null, batchErrMsg)
+          outOfCredit = true
+          errorDetails.push(batchErrMsg.substring(0, 200))
+          break
+        }
 
         for (let itemIdx = 0; itemIdx < batchEntries.length; itemIdx++) {
           const entry = batchEntries[itemIdx]
@@ -459,18 +468,25 @@ export async function GET(request: NextRequest) {
           } catch (singleErr) {
             const errMsg = singleErr instanceof Error ? singleErr.message : String(singleErr)
             console.error(`Enrichment error for item ${entry.item.id}:`, errMsg)
-            if (looksLikeLimit(null, errMsg)) await recordServiceLimit('gemini', null, errMsg)
             errorDetails.push(`${String(entry.item.title || '').substring(0, 50)}: ${errMsg.substring(0, 200)}`)
             errors++
+            if (looksLikeLimit(null, errMsg)) {
+              await recordServiceLimit('gemini', null, errMsg)
+              outOfCredit = true
+              break
+            }
           }
         }
       }
     }
 
     return NextResponse.json({
-      message: `Enrichment complete: ${enriched} scored, ${errors} errors`,
+      message: outOfCredit
+        ? `Enrichment paused: Gemini credit or quota is used up (${enriched} scored first)`
+        : `Enrichment complete: ${enriched} scored, ${errors} errors`,
       enriched,
       errors,
+      out_of_credit: outOfCredit,
       total: items.length,
       batches: batches.length,
       ...(errorDetails.length > 0 ? { error_details: errorDetails.slice(0, 5) } : {}),

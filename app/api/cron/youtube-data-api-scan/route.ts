@@ -1,13 +1,8 @@
 /**
  * GET /api/cron/youtube-data-api-scan
  *
- * Free YouTube discovery via Google's YouTube Data API. Runs alongside the
- * Apify YouTube scanner: when Apify quota is exhausted (or for any games
- * whose Apify scan was skipped that day), this cron still finds videos.
- *
- * Cost: $0 — uses the free 10K units/day project quota. Each search.list
- * call costs 100 units. We scan ~28 searches/day (7 games × 4 variants),
- * leaving ~70 calls/day headroom.
+ * Free YouTube discovery via Google's YouTube Data API. Google allows 100 searches a
+ * day, so each run makes a small planned number of them: see lib/youtube-search-plan.ts.
  *
  * Auth: same Bearer CRON_SECRET as the other scanners.
  *
@@ -17,7 +12,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { verifyCronAuth } from '@/lib/cron-auth'
-import { searchVideosExhaustive, getChannelStats } from '@/lib/youtube-data-api'
+import { searchVideos, getChannelStats } from '@/lib/youtube-data-api'
+import { planSearches } from '@/lib/youtube-search-plan'
 import { detectOutletCountry } from '@/lib/outlet-country'
 import { inferTerritory } from '@/lib/territory'
 
@@ -25,18 +21,7 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-// Exhaustive scan strategy:
-//   - 4 keyword variants per game (game name, slug, studio, etc.)
-//   - All 7 languages every run — no rotation, no waiting a week for full coverage
-//   - 3 pages × 50 results = 150 results per (variant, language) tuple
-//
-// Quota cost: 4 variants × 7 langs × 3 pages × 100 units = 8,400 / 10,000 daily quota
-// We run for one game at a time using the per-game source rotation pattern
-// (most-overdue source first) so 7 games × ~$8400 = enough headroom over 7 days.
-const MAX_QUERIES_PER_GAME = 4
 const RESULTS_PER_QUERY = 50
-const PAGES_PER_QUERY = 3
-const LANGUAGES = ['', 'id', 'es', 'pt', 'de', 'fr', 'ja']  // '' = default English
 
 interface KeywordRow {
   keyword: string
@@ -63,6 +48,7 @@ export async function GET(request: NextRequest) {
     .select('keyword, client_id, game_id')
     .eq('keyword_type', 'whitelist')
     .eq('is_active', true)
+    .order('id') // stable order, so the rotation in planSearches works
   if (!keywords || keywords.length === 0) {
     return NextResponse.json({ message: 'No keywords configured' })
   }
@@ -105,18 +91,20 @@ export async function GET(request: NextRequest) {
   const newChannelIds = new Set<string>()
   const insertedItems: Array<{ id: string; channelId: string }> = []
 
-  for (const [, group] of Array.from(groups.entries())) {
-    const variants = group.variants.slice(0, MAX_QUERIES_PER_GAME)
-    for (const variant of variants) {
-      for (const lang of LANGUAGES) {
+  const plan = planSearches(Array.from(groups.values()), Date.now())
+  for (const { group, variant, lang } of plan) {
         try {
-          const results = await searchVideosExhaustive(apiKey, {
+          const { items: results, limited } = await searchVideos(apiKey, {
             query: variant,
             maxResults: RESULTS_PER_QUERY,
             publishedAfter,
             ...(lang ? { relevanceLanguage: lang } : {}),
-          }, PAGES_PER_QUERY)
-          totalSearches += Math.ceil(results.length / RESULTS_PER_QUERY)
+          })
+          totalSearches++
+          if (limited) {
+            errors.push('YouTube daily search limit reached, stopping this run')
+            break
+          }
           totalFound += results.length
         for (const r of results) {
           const url = `https://www.youtube.com/watch?v=${r.videoId}`
@@ -180,8 +168,6 @@ export async function GET(request: NextRequest) {
         } catch (err) {
           errors.push(`${variant}|${lang || 'default'}: ${err instanceof Error ? err.message : String(err)}`)
         }
-      }
-    }
   }
 
   // Enrich with channel subscriber counts (1 unit per 50 channels — cheap).
@@ -205,12 +191,10 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.json({
-    message: `YouTube Data API exhaustive scan: ${totalInserted}/${totalFound} new across ${totalSearches} pages × ${LANGUAGES.length} languages`,
-    languages: LANGUAGES.map(l => l || 'default'),
+    message: `YouTube Data API scan: ${totalInserted}/${totalFound} new from ${totalSearches} searches`,
     found: totalFound,
     inserted: totalInserted,
     searches: totalSearches,
-    estimated_units_used: totalSearches * 100 + Math.ceil(newChannelIds.size / 50),
     errors_count: errors.length,
     errors: errors.slice(0, 10),
   })

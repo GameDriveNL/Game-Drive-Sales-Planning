@@ -17,7 +17,7 @@ const THROTTLE_MS = 10 * 60 * 1000
 export function looksLikeLimit(status: number | null | undefined, text: string | null | undefined): boolean {
   if (status === 429) return true
   const t = (text || '').toLowerCase()
-  return /quota|rate.?limit|resource_exhausted|too many requests|usage limit|exceeded your/.test(t)
+  return status === 402 || /quota|rate.?limit|resource_exhausted|too many requests|usage limit|exceeded your|credits are depleted/.test(t)
 }
 
 export async function recordServiceLimit(service: LimitedService, status: number | null, text: string): Promise<void> {

@@ -156,7 +156,7 @@ const SECTIONS: Section[] = [
       { kind: 'p', text: 'Where coverage gets discovered. A Retroactive Search panel finds past coverage for one game. Below it are three tabs:' },
       { kind: 'list', items: [
         'RSS Feeds: outlet feeds such as PC Gamer or IGN. Add a feed URL and link it to an outlet. The tier is set on the outlet.',
-        'Web Monitoring: Tavily web search. Each search costs a few cents at most.',
+        'Web Monitoring: Tavily web search, once a day for games with PR tracking on. It is set up to fit inside Tavily\'s free monthly plan and pauses itself when the plan is nearly used up.',
         'Apify Integrations: optional paid scraping, mainly TikTok, with daily limits and a budget. Creator Watch is also here: follow chosen YouTube creators, including videos without the game name in the title.',
       ]},
       { kind: 'h3', text: 'Keywords' },
@@ -179,7 +179,7 @@ const SECTIONS: Section[] = [
         'Open PR Coverage, then Keywords, and check the keywords. Add abbreviations and blacklist false positives.',
       ]},
       { kind: 'h3', text: 'When scans run' },
-      { kind: 'p', text: 'Scans run automatically: Twitch every few minutes, YouTube every 30 minutes to 6 hours, RSS hourly, Google News every 4 hours, Reddit every 8 hours, and web search at 06:00 and 18:00 UTC. Web search and RSS work through sources in turns, so a game may not be checked on every run. Scoring runs every 15 minutes and can take longer when there is a backlog.' },
+      { kind: 'p', text: 'Scans run automatically: Twitch every few minutes, YouTube every 30 minutes to 6 hours, RSS hourly, Google News every 4 hours, Reddit every 8 hours, and web search once a day at 06:00 UTC, for games with PR tracking on. YouTube search has a free limit of 100 searches a day from Google, so each game\'s main keyword is searched every 6 hours and its other keywords and languages take turns over a few days. RSS works through feeds in turns. Scoring runs every 15 minutes and can take longer when there is a backlog.' },
       { kind: 'h3', text: 'Stopping coverage and saving cost' },
       { kind: 'list', items: [
         'Switch PR off on a finished game. That stops its sources. Switching it on again brings them back.',
