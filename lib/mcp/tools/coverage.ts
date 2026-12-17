@@ -34,6 +34,19 @@ function slim(row: Args) {
   }
 }
 
+/** How a scanner came across a piece, in words. A stream's title often says nothing without it. */
+function foundHow(source: string | null, meta: Args): string | undefined {
+  const parts: string[] = []
+  if (meta.twitch_streams_poll) parts.push("was live in this game's own category on Twitch")
+  if (meta.channel_title || meta.channel_name) parts.push(`channel: ${meta.channel_title || meta.channel_name}`)
+  if (meta.handle || meta.author_name) parts.push(`account: ${meta.handle || meta.author_name}`)
+  if (meta.matched_keyword) parts.push(`matched "${meta.matched_keyword}"${meta.match_location ? ` in ${meta.match_location}` : ''}`)
+  if (meta.search_query) parts.push(`web search for ${String(meta.search_query).slice(0, 120)}`)
+  if (Array.isArray(meta.hashtags) && meta.hashtags.length) parts.push(`hashtags: ${meta.hashtags.slice(0, 6).map((h: unknown) => typeof h === 'string' ? h : (h as Args)?.name).filter(Boolean).join(', ')}`)
+  if (!parts.length && source) parts.push(source)
+  return parts.length ? parts.join('; ') : undefined
+}
+
 async function outletFor(url: string, name: string | undefined, territory: string | null) {
   const domain = new URL(url).hostname.toLowerCase().replace(/^www\./, '')
   const find = () => db().from('outlets').select('id, is_blacklisted, monthly_unique_visitors').eq('domain', domain).limit(1).maybeSingle()
@@ -199,7 +212,7 @@ export const coverageTools: Tool[] = [
         items: rows.map(r => {
           const meta = (r.source_metadata || {}) as Args
           const snippet = String(meta.content_snippet || meta.description_snippet || meta.description || '').slice(0, 300)
-          return { id: r.id, game_id: r.game_id, title: r.title, url: r.url, outlet: r.outlet?.name, source: r.source_type, date: r.publish_date, snippet: snippet || undefined }
+          return { id: r.id, game_id: r.game_id, title: r.title, url: r.url, outlet: r.outlet?.name, source: r.source_type, date: r.publish_date, found: foundHow(r.source_type, meta), snippet: snippet || undefined }
         }),
       }
     },
