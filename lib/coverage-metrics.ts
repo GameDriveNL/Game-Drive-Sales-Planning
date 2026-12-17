@@ -90,13 +90,19 @@ export function isSteamPage(url: unknown): boolean {
   }
 }
 
+const SOCIAL_PLATFORMS = new Set(['youtube', 'tiktok', 'twitter', 'twitch', 'reddit', 'instagram'])
+
 /**
  * The reach to use in place of a piece's stored audience figures: nothing for a Steam page,
- * views for a YouTube video. Null for anything else, so callers keep their own rule.
+ * and for a social post its views (0 where the platform gives none), as in the client report.
+ * Their stored figures are often the creator's followers or the whole platform's traffic.
+ * Null for anything else, so callers keep their own rule.
  */
 export function reachOverride(item: { url?: unknown; source_type?: unknown; source_metadata?: unknown }): number | null {
   if (isSteamPage(item.url)) return 0
-  return youtubeReach(item)
+  const type = typeof item.source_type === 'string' ? item.source_type : null
+  if (!type || !SOCIAL_PLATFORMS.has(type)) return null
+  return getPrimaryReach(type, (item.source_metadata as Meta | null) ?? null, null) ?? 0
 }
 
 // The single reach number used for aggregation in summary stats.
