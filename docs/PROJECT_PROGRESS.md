@@ -41,6 +41,32 @@
 
 ---
 
+## Session: December 17, 2026 (cost cutting, Claude connector, daily routine)
+
+**Why:** the client (Stephanie) wants monthly costs near 30 euros. Gemini credit, Tavily credits and the free YouTube quota were used up and the database was over the 500 MB free limit (702 MB).
+
+**Shipped (all on main, deployed):**
+- Claude connector: MCP server at `/api/mcp` (`lib/mcp/`), own OAuth, 63 tools, per person permissions, setup at Settings > Claude.
+- Daily Claude routine replaces paid Gemini scoring and Tavily search. The scheduled task only says "call get_daily_routine"; the real instructions are `DAILY_ROUTINE` in `lib/mcp/guide.ts`, so they change by deploying, with nothing to re-paste. `finish_daily_routine` checks in (`service_settings.claude_routine_last_run`); while it ran in the last 36 hours the Gemini scoring cron and Tavily cron stand by, and `/api/service-usage` shows them as "not needed". If it stops they resume by themselves.
+- Settings > Claude: click by click routine setup, plus a "last ran" line that doubles as the first run check.
+- Scoring fixes: a mistyped id is skipped and reported (260541b); batches of 60.
+- Reach: non press pages (wikis, store pages, listings) get no reach; all social platforms count views (d3e54e5, 3cfb3d2). 7,209 social rows marked original (backup `coverage_dedup_backup_20261217`).
+- 1000 row API cap fixes in several scanners and tools (see memory note postgrest-1000-row-cap).
+- Retail keys (feedback #102): card on Analytics with total, per region, per game, per client region names (`retail_region_names` table, `/api/retail-regions`, `lib/retail-keys.ts`); retail rows hidden by default in Proposition Comparison; section in the manual.
+- Apify monthly safety floor lowered from 4 to 1 dollar in `service_settings` so the free plan ($5) does not pause TikTok scans.
+
+**Proven:** production run on 17 Dec: about 720 pieces scored per run in 12 to 15 minutes, 2 missed articles found on the first run, check-in verified. The routine currently runs on Josh's own claude.ai account (`trig_017242J4zWtpV5DQ5q2uMvTR`, daily 07:23 Amsterdam, GameDrive connector only). Turn it off once the client's own routine runs.
+
+**Cost picture:** Supabase Pro $25 (only upgrade needed, nothing new collected, still eu-west-1), Vercel about $20 if on Pro (unconfirmed), Apify to free plan (uses about $2 to $3 a month, one TikTok search a day), Tavily, Gemini and YouTube $0. Chat assistant, insights and captions still use Gemini.
+
+**Open:**
+- Summary message for Stephanie drafted (3 Discord messages), not yet sent by Josh. Nothing posted on the feedback board.
+- Waiting on her: database upgrade yes or no, Apify plan, whether "hosted on our side" means their own accounts (it already is) or local.
+- Board: #102 retail keys built, needs her check; #115 upgrade question; #116 AI credits mostly solved by the routine; #29 six annotation rows without dates; old answered questions sit in tested_pending_review; wishlist items (#91, #90, #87, #84, #24) saved for the scoping call.
+- Backlog of unscored coverage (about 28k for PR on games) clears at about 720 a run.
+
+---
+
 ## Current Status: February 24, 2026
 
 ### 🎉 Latest Session Summary - CONFIGURABLE AI MODELS + GLOBAL AI CHATBOT
