@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getOutletDisplayName, extractDomain } from '@/lib/outlet-utils'
-import { getDisplayMetrics, getPrimaryReach, isSteamPage } from '@/lib/coverage-metrics'
+import { getDisplayMetrics, getPrimaryReach, hasNoSiteReach } from '@/lib/coverage-metrics'
 import { fetchAllCoverageRows, largeJson } from '@/lib/coverage-rows'
 
 // A report over a big client takes a while
@@ -247,7 +247,7 @@ export async function GET(request: NextRequest) {
       const sourceType = i.source_type as string | null
       // Only flag news/media outlets missing traffic — social platforms use content-level metrics
       const isSocial = sourceType && SOCIAL_SOURCE_TYPES.has(sourceType)
-      return !isSocial && !isSteamPage(i.url) && outlet?.id && !i.display_visitors
+      return !isSocial && !hasNoSiteReach(i) && outlet?.id && !i.display_visitors
     }).length
     const filledFields = (totalPieces * 4) - missingOutlet - missingTerritory - missingSentiment - missingDate
 

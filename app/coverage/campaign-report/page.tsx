@@ -9,7 +9,7 @@ import * as XLSX from 'xlsx'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../../components/DateRangeControl'
 import styles from './page.module.css'
-import { isSteamPage } from '@/lib/coverage-metrics'
+import { hasNoSiteReach } from '@/lib/coverage-metrics'
 
 interface CoverageRow {
   id: string
@@ -184,7 +184,7 @@ export default function CampaignReportPage() {
         : 'All dates'
 
   // Count how many outlets are missing traffic data
-  const missingTrafficCount = items.filter(item => !item.display_visitors && item.display_domain && !isSteamPage(item.url)).length
+  const missingTrafficCount = items.filter(item => !item.display_visitors && item.display_domain && !hasNoSiteReach(item)).length
 
   const handleExcelExport = () => {
     const rows = items.map(item => ({

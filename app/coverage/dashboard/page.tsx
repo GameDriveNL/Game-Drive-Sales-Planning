@@ -1,6 +1,6 @@
 'use client'
 
-import { isSteamPage, reachOverride } from '@/lib/coverage-metrics'
+import { hasNoSiteReach, reachOverride } from '@/lib/coverage-metrics'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSharedScope } from '@/lib/hooks/useSharedScope'
 import DateRangeControl from '../../components/DateRangeControl'
@@ -319,7 +319,7 @@ export default function DashboardPage() {
     const map = new Map<string, { name: string; umv: number; tier: string; count: number }>()
     approved.forEach(i => {
       const o = i.outlet
-      if (!o || isSteamPage((i as { url?: unknown }).url)) return
+      if (!o || hasNoSiteReach(i as { url?: unknown; source_type?: unknown })) return
       const id = o.id || o.name || 'unknown'
       const existing = map.get(id)
       if (existing) existing.count++

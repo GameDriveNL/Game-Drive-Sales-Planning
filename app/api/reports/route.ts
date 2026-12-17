@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
-import { getDisplayMetrics, getPrimaryReach, isSteamPage } from '@/lib/coverage-metrics'
+import { getDisplayMetrics, getPrimaryReach, hasNoSiteReach } from '@/lib/coverage-metrics'
 import { annotationType } from '@/lib/chart-annotations'
 
 function getSupabase() {
@@ -256,8 +256,8 @@ export async function GET(request: NextRequest) {
             publishDates[day] = (publishDates[day] || 0) + 1
           }
 
-          // Steam's own pages are listed as coverage but are not press outlets
-          if (isSteamPage(item.url)) continue
+          // Wikis, store pages and the like are listed as coverage but are not press outlets
+          if (hasNoSiteReach(item)) continue
 
           if (outlet) {
             const outletId = String(outlet.id)

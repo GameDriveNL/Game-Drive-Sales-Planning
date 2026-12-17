@@ -92,17 +92,73 @@ export function isSteamPage(url: unknown): boolean {
 
 const SOCIAL_PLATFORMS = new Set(['youtube', 'tiktok', 'twitter', 'twitch', 'reddit', 'instagram'])
 
+// Sites where no page is a press article: wikis, video and social platforms, stores, price and stats trackers
+const NOT_PRESS_SITES = [
+  'steampowered.com', 'steamcommunity.com',
+  'wikipedia.org', 'fandom.com', 'pcgamingwiki.com',
+  'youtube.com', 'youtu.be', 'dailymotion.com', 'vimeo.com', 'twitch.tv', 'bilibili.com',
+  'tiktok.com', 'instagram.com', 'facebook.com', 'x.com', 'twitter.com', 'threads.net', 'threads.com',
+  'reddit.com', 'bsky.app', 'discord.com', 'discord.gg',
+  'store.playstation.com', 'store.epicgames.com', 'play.google.com', 'apps.apple.com', 'apps.microsoft.com',
+  'instant-gaming.com', 'g2a.com', 'gamersgate.com', 'eneba.com', 'kinguin.net',
+  'steamdb.info', 'steamcharts.com', 'steamcardexchange.net', 'gamefaqs.gamespot.com',
+  'dekudeals.com', 'gg.deals', 'isthereanydeal.com', 'dlcompare.com', 'dlcompare.de', 'releases.com',
+]
+
+// Listing pages on sites that also publish articles: the game's database or store entry
+const NOT_PRESS_PAGES: Array<[site: string, path: RegExp]> = [
+  ['metacritic.com', /^\/game\//],
+  ['opencritic.com', /^\/game\//],
+  ['ign.com', /^\/(games\/|wikis\/|[^/]+\/?$)/],
+  ['kotaku.com', /^\/games\/[^/]+\/?$/],
+  ['eurogamer.net', /^\/games\/[^/]+\/?$/],
+  ['gameinformer.com', /^\/product\//],
+  ['nintendolife.com', /^\/games\//],
+  ['gamepressure.com', /^\/games\/[^/]+\/[^/]+\/?$/],
+  ['thinkygames.com', /^\/games\//],
+  ['indiedb.com', /^\/(company|games)\/[^/]+\/?$/],
+  ['gematsu.com', /^\/companies\//],
+  ['xbox.com', /^\/([a-z]{2}-[a-z]{2}\/)?games\//i],
+  ['humblebundle.com', /^\/store\//],
+  ['gog.com', /^\/([a-z]{2}\/)?game\//],
+]
+
 /**
- * The reach to use in place of a piece's stored audience figures: nothing for a Steam page,
- * and for a social post its views (0 where the platform gives none), as in the client report.
- * Their stored figures are often the creator's followers or the whole platform's traffic.
- * Null for anything else, so callers keep their own rule.
+ * A page that isn't a press article: a wiki entry, a store or database listing, an upload
+ * on a video or social platform, a tag page or a homepage. They stay in coverage lists, but
+ * crediting one with its site's monthly visitors would count millions who never saw it.
+ */
+export function isNotPressPage(url: unknown): boolean {
+  if (typeof url !== 'string') return false
+  try {
+    const { hostname, pathname } = new URL(url)
+    const host = hostname.toLowerCase()
+    const on = (site: string) => host === site || host.endsWith('.' + site)
+    if (NOT_PRESS_SITES.some(on)) return true
+    // news.xbox.com is a newsroom; only the store lives under xbox.com/games
+    if (NOT_PRESS_PAGES.some(([site, path]) => on(site) && !host.startsWith('news.') && path.test(pathname))) return true
+    return pathname === '/' || /^(\/[a-z]{2}(-[a-z]{2})?)?\/tags?\//i.test(pathname)
+  } catch {
+    return false
+  }
+}
+
+/** Whether a piece gets no credit for its site's traffic. Social posts are counted by their views instead. */
+export function hasNoSiteReach(item: { url?: unknown; source_type?: unknown }): boolean {
+  if (typeof item.source_type === 'string' && SOCIAL_PLATFORMS.has(item.source_type)) return false
+  return isNotPressPage(item.url)
+}
+
+/**
+ * The reach to use in place of a piece's stored audience figures: for a social post its views
+ * (0 where the platform gives none), as in the client report, and nothing for a page that
+ * isn't press. Null for a press article, so callers keep their own rule.
  */
 export function reachOverride(item: { url?: unknown; source_type?: unknown; source_metadata?: unknown }): number | null {
   if (isSteamPage(item.url)) return 0
   const type = typeof item.source_type === 'string' ? item.source_type : null
-  if (!type || !SOCIAL_PLATFORMS.has(type)) return null
-  return getPrimaryReach(type, (item.source_metadata as Meta | null) ?? null, null) ?? 0
+  if (type && SOCIAL_PLATFORMS.has(type)) return getPrimaryReach(type, (item.source_metadata as Meta | null) ?? null, null) ?? 0
+  return isNotPressPage(item.url) ? 0 : null
 }
 
 // The single reach number used for aggregation in summary stats.
@@ -111,7 +167,7 @@ export function reachOverride(item: { url?: unknown; source_type?: unknown; sour
 export function getPrimaryReach(sourceType: string | null, meta: Meta | null, outletMuv: number | null, url?: unknown): number | null {
   // 0 rather than null: callers fall back to the outlet's traffic on null
   if (isSteamPage(url)) return 0
-  if (!sourceType) return outletMuv
+  if (!sourceType) return isNotPressPage(url) ? 0 : outletMuv
   switch (sourceType) {
     case 'youtube':
     case 'tiktok':
@@ -123,6 +179,6 @@ export function getPrimaryReach(sourceType: string | null, meta: Meta | null, ou
     case 'instagram':
       return null  // engagement metrics only, not reach
     default:
-      return outletMuv  // news/rss/tavily: use Hypestat outlet traffic
+      return isNotPressPage(url) ? 0 : outletMuv  // news/rss/tavily: use Hypestat outlet traffic
   }
 }

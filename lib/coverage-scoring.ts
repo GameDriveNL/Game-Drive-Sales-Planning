@@ -2,7 +2,7 @@
  * Saving a relevance score for a piece of coverage, whoever judged it: the
  * Gemini cron (app/api/cron/coverage-enrich) or Claude (lib/mcp/tools/coverage.ts).
  */
-import { isSteamPage } from '@/lib/coverage-metrics'
+import { isNotPressPage } from '@/lib/coverage-metrics'
 import { matchesGameBlacklist } from '@/lib/coverage-confidence'
 import { getServerSupabase } from '@/lib/supabase'
 import { sendDiscordNotification } from '@/lib/discord'
@@ -107,7 +107,7 @@ export async function applyScoreResult(
         territory: (item.territory as string) || '',
         coverage_type: (updates.coverage_type as string) || (item.coverage_type as string) || 'article',
         review_score: item.review_score as number | null,
-        monthly_unique_visitors: isSteamPage(item.url) ? 0 : Number(outlet?.monthly_unique_visitors || 0),
+        monthly_unique_visitors: isNotPressPage(item.url) ? 0 : Number(outlet?.monthly_unique_visitors || 0),
         outlet_name: outletName,
         outlet_tier: String(outlet?.tier || 'untiered'),
         game_name: gameName,
