@@ -180,10 +180,10 @@ export const coverageTools: Tool[] = [
     kind: 'read',
     needs: ['pr_coverage', 'edit'],
     description: 'Coverage the scanners found that nobody has judged yet, newest first, with each game\'s keywords and block words. Judge each piece and send the results to save_coverage_scores, then call this again for the next batch. By default it only returns games with PR tracking on, found in the last 14 days.',
-    props: { game_id: game, days: num('How far back to look, in days (default 14)'), limit: num('Pieces per batch, up to 150 (default 100)'), include_pr_off_games: bool('Also games with PR tracking off') },
+    props: { game_id: game, days: num('How far back to look, in days (default 14)'), limit: num('Pieces per batch, up to 150 (default 60)'), include_pr_off_games: bool('Also games with PR tracking off') },
     run: async (args, me) => {
       need(me, 'pr_coverage', 'edit')
-      const limit = Math.min(150, Math.max(1, Number(args.limit) || 100))
+      const limit = Math.min(150, Math.max(1, Number(args.limit) || 60))
       const since = new Date(Date.now() - (Number(args.days) || 14) * 86400000).toISOString()
       let query = db().from('coverage_items')
         .select('id, title, url, source_type, publish_date, game_id, source_metadata, outlet:outlets(name), game:games!inner(name, pr_tracking_enabled)')
@@ -211,7 +211,7 @@ export const coverageTools: Tool[] = [
         returned: rows.length,
         items: rows.map(r => {
           const meta = (r.source_metadata || {}) as Args
-          const snippet = String(meta.content_snippet || meta.description_snippet || meta.description || '').slice(0, 300)
+          const snippet = String(meta.content_snippet || meta.description_snippet || meta.description || '').replace(/\s+/g, ' ').slice(0, 220)
           return { id: r.id, game_id: r.game_id, title: r.title, url: r.url, outlet: r.outlet?.name, source: r.source_type, date: r.publish_date, found: foundHow(r.source_type, meta), snippet: snippet || undefined }
         }),
       }

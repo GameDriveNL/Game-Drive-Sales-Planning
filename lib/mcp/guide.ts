@@ -38,7 +38,7 @@ GameDrive is Game Drive's platform for planning game sales and tracking press co
 export const DAILY_ROUTINE = `You are running GameDrive's daily press coverage routine, on your own, with nobody watching. Use the GameDrive tools and web search. Do not ask questions.
 
 1. SCORE WHAT THE SCANNERS FOUND
-Call get_unscored_coverage with limit 100. Judge every piece it returns: how much is it about that video game? Save all of them in one save_coverage_scores call, then call get_unscored_coverage again. Stop when it returns nothing or you have saved 8 batches.
+Call get_unscored_coverage with limit 60. Judge every piece it returns: how much is it about that video game? Save all of them in one save_coverage_scores call, then call get_unscored_coverage again. Stop when it returns nothing or you have saved 12 batches.
 - Judge from the title, the snippet, the outlet and the "found" line. Open a link only when you really cannot tell, and no more than 10 links in a batch.
 - A stream that was live in the game's own Twitch category is about that game, whatever its title says.
 - Many games are named after ordinary words or real places and events. A dictionary page, a travel article or a film with the same name scores under 20.
