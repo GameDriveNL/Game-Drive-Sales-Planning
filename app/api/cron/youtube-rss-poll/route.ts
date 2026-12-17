@@ -1,28 +1,18 @@
 /**
  * GET /api/cron/youtube-rss-poll
  *
- * YouTube channel-graph forward poll. Runs every 30 min.
+ * YouTube creator poll. Runs every 30 min.
  *
- * For every YouTube channel ID we've already discovered (across all
- * PR-tracked games), fetches its public RSS feed:
+ * Watches every YouTube channel with approved coverage of a PR tracked game
+ * (youtube_poll_channels) by reading its public feed:
  *   https://www.youtube.com/feeds/videos.xml?channel_id=UC…
+ * The feed holds the channel's 15 most recent uploads. Recent uploads that
+ * mention one of the games the channel has covered are added as coverage.
  *
- * The RSS returns the channel's 15 most recent uploads with title, full
- * description, ISO publish date, and video_id. We filter for uploads that
- * mention any PR-tracked game's whitelist keyword in the title or
- * description, and insert any we haven't seen before.
- *
- * The channel graph is self-expanding: every NEW channel discovered by the
- * audit-youtube (Innertube) scan gets added to coverage_items, and on the
- * next RSS poll cycle we pick it up. After ~30 days of operation the graph
- * contains every known creator who covers any of the games and we catch
- * 100% of their new uploads within 30 minutes.
- *
- * Cost: $0. YouTube RSS is free, no API key, no quota.
- *
- * Rate: ~1500 channels × 1 RSS call per 30 min = 3,000/hour = 72,000/day.
- * YouTube doesn't rate-limit the RSS feeds (verified 2026-06-03: 5 parallel
- * fetches returned in <1s with 200 OK each).
+ * Free, no API key, no quota. Each run takes the next CHANNELS_PER_RUN
+ * channels, so ~3,400 channels are all visited about every 2.5 hours.
+ * YouTube answers these feeds with 503 for hours at a time now and then;
+ * a run that hits that stops early.
  *
  * Auth: Bearer CRON_SECRET.
  */
@@ -40,12 +30,13 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-// Cap per run — protects against pathological large graphs and keeps each
-// invocation under 300s. Channels are processed in oldest-first order so
-// every channel gets visited at least every (CHANNELS_PER_RUN × 30min ÷
-// total_channels) interval.
+// Keeps each invocation under 300s
 const CHANNELS_PER_RUN = 800
 const CONCURRENCY = 25
+// A feed also lists old uploads from quiet channels. Only take recent ones.
+const MAX_AGE_DAYS = 45
+// This many failures in one batch means YouTube is down, not the channels
+const OUTAGE_FAILURES = 15
 
 interface RssEntry {
   videoId: string
@@ -84,6 +75,7 @@ async function fetchRss(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   channelId: string,
+  onUnavailable: () => void,
 ): Promise<string | null> {
   try {
     const ctl = new AbortController()
@@ -97,6 +89,7 @@ async function fetchRss(
       // Don't log routine 404s (channel deleted/private) — only auth/rate
       // errors and 5xxs which indicate platform breakage.
       if (r.status >= 500 || r.status === 429 || r.status === 403) {
+        onUnavailable()
         await recordScannerError(supabase, {
           scanner: 'youtube-rss-poll',
           target: `channel:${channelId}`,
@@ -109,6 +102,7 @@ async function fetchRss(
     }
     return await r.text()
   } catch (err) {
+    onUnavailable()
     await recordScannerError(supabase, {
       scanner: 'youtube-rss-poll',
       target: `channel:${channelId}`,
@@ -163,32 +157,28 @@ export async function GET(request: NextRequest) {
     matcherByGame.set(g.id, buildMatcher(keywordsByGame.get(g.id) ?? [g.name]))
   }
 
-  // Discover all distinct YouTube channel_ids we've already collected. These
-  // channels covered at least one PR-tracked game in the past — we monitor
-  // them for new uploads.
-  const { data: chRows } = await supabase
-    .from('coverage_items')
-    .select('source_metadata, game_id')
-    .eq('source_type', 'youtube')
-    .in('game_id', games.map(g => g.id))
-    .limit(50000)
+  const { data: watched, error: watchedError } = await supabase.rpc('youtube_poll_channels')
+  if (watchedError) {
+    await recordScannerError(supabase, {
+      scanner: 'youtube-rss-poll',
+      category: 'unknown',
+      message: `channel list failed: ${watchedError.message}`,
+    })
+    return NextResponse.json({ error: 'Could not load the channel list' }, { status: 500 })
+  }
   type ChannelMeta = { channelId: string; gameIds: Set<string> }
   const channels = new Map<string, ChannelMeta>()
-  for (const r of (chRows || []) as Array<{ source_metadata: { channel_id?: string } | null; game_id: string }>) {
-    const cid = r.source_metadata?.channel_id
-    if (!cid || !cid.startsWith('UC')) continue
-    if (!channels.has(cid)) channels.set(cid, { channelId: cid, gameIds: new Set() })
-    channels.get(cid)!.gameIds.add(r.game_id)
+  for (const [cid, gameIds] of Object.entries((watched || {}) as Record<string, string[]>)) {
+    channels.set(cid, { channelId: cid, gameIds: new Set(gameIds) })
   }
 
-  // Order: deterministic rotation by channel_id hash so every channel gets
-  // polled at a regular interval even when we exceed CHANNELS_PER_RUN.
-  // Use the current 30-min epoch slot as the rotation offset.
+  // Each 30 min slot takes the next CHANNELS_PER_RUN channels, wrapping round
   const allChannelIds = Array.from(channels.keys()).sort()
   const slot = Math.floor(Date.now() / (30 * 60 * 1000))
-  const offset = (slot * 137) % Math.max(1, allChannelIds.length)
+  const offset = (slot * CHANNELS_PER_RUN) % Math.max(1, allChannelIds.length)
   const rotated = [...allChannelIds.slice(offset), ...allChannelIds.slice(0, offset)]
   const toPoll = rotated.slice(0, CHANNELS_PER_RUN)
+  const oldestWanted = new Date(Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
   // URLs already stored or inserted during this run
   const knownUrls = new Set<string>()
@@ -223,12 +213,18 @@ export async function GET(request: NextRequest) {
       break
     }
     const batch = toPoll.slice(i, i + CONCURRENCY)
+    let unavailable = 0
     const results = await Promise.all(batch.map(async (cid) => {
-      const xml = await fetchRss(supabase, cid)
+      const xml = await fetchRss(supabase, cid, () => { unavailable++ })
       polled++
       if (!xml) return { cid, entries: [] as RssEntry[] }
-      return { cid, entries: parseRssEntries(xml) }
+      const entries = parseRssEntries(xml).filter(e => !e.publishedAt || e.publishedAt >= oldestWanted)
+      return { cid, entries }
     }))
+    if (unavailable >= OUTAGE_FAILURES) {
+      errors.push(`YouTube feeds unavailable, stopped after ${polled} channels`)
+      break
+    }
 
     try {
       const stored = await findExistingUrls(
