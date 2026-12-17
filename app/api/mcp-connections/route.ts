@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/api-auth'
 import { getServerSupabase } from '@/lib/supabase'
 import { CODE_TTL_S, getOauthClient, hash, newSecret } from '@/lib/mcp/auth'
+import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 
@@ -72,6 +73,9 @@ export async function POST(request: NextRequest) {
   const back = new URL(redirectUri)
   back.searchParams.set('code', code)
   if (body.state) back.searchParams.set('state', String(body.state))
+  // Says which server this answer is from (RFC 9207). Must equal `issuer` in the server metadata.
+  back.searchParams.set('iss', request.nextUrl.origin)
+  await trace('allowed', request, { iss: request.nextUrl.origin, state_length: String(body.state || '').length, back: back.origin + back.pathname })
   return NextResponse.json({ redirect: back.toString() })
 }
 

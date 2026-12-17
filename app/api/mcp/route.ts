@@ -5,9 +5,18 @@
 import { NextResponse } from 'next/server'
 import { accountForRequest } from '@/lib/mcp/auth'
 import { handleMessage } from '@/lib/mcp/server'
+import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
+
+function unauthorized(request: Request) {
+  const origin = new URL(request.url).origin
+  return NextResponse.json(
+    { error: 'invalid_token' },
+    { status: 401, headers: { 'WWW-Authenticate': `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"` } }
+  )
+}
 
 export async function POST(request: Request) {
   let me
@@ -17,13 +26,8 @@ export async function POST(request: Request) {
     console.error('[mcp] auth', err)
     return NextResponse.json({ error: 'temporarily_unavailable' }, { status: 503 })
   }
-  if (!me) {
-    const origin = new URL(request.url).origin
-    return NextResponse.json(
-      { error: 'invalid_token' },
-      { status: 401, headers: { 'WWW-Authenticate': `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"` } }
-    )
-  }
+  await trace('mcp', request, { signed_in: !!me, has_token: !!request.headers.get('authorization') })
+  if (!me) return unauthorized(request)
 
   const body = await request.json().catch(() => undefined)
   if (body === undefined || body === null || typeof body !== 'object') {
@@ -45,6 +49,11 @@ export async function POST(request: Request) {
 }
 
 // No server initiated stream and no sessions to end
-const notAllowed = () => new Response(null, { status: 405, headers: { Allow: 'POST' } })
+async function notAllowed(request: Request) {
+  await trace('mcp other', request, { has_token: !!request.headers.get('authorization') })
+  // Someone probing without a token needs to be told how to sign in
+  if (!(await accountForRequest(request).catch(() => null))) return unauthorized(request)
+  return new Response(null, { status: 405, headers: { Allow: 'POST' } })
+}
 export const GET = notAllowed
 export const DELETE = notAllowed

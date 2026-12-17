@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { exchangeCode, refreshTokens } from '@/lib/mcp/auth'
+import { trace } from '@/lib/mcp/trace'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,7 @@ export async function POST(request: Request) {
     return fail('invalid_request')
   }
   const get = (key: string) => form.get(key) || ''
+  await trace('token', request, { grant_type: get('grant_type'), fields: Array.from(form.keys()), client_id: get('client_id'), redirect_uri: get('redirect_uri'), content_type: request.headers.get('content-type') })
   try {
     if (get('grant_type') === 'authorization_code') {
       const tokens = await exchangeCode(get('code'), get('client_id'), get('redirect_uri'), get('code_verifier'))
