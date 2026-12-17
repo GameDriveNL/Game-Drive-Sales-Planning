@@ -174,10 +174,17 @@ export async function PUT(request: Request) {
         })
         if (banError) return NextResponse.json({ error: banError.message }, { status: 400 })
       }
+      if (is_active === false) {
+        const revokeError = await disconnectClaude(userId)
+        if (revokeError) return NextResponse.json({ error: revokeError }, { status: 400 })
+      }
       return NextResponse.json({ success: true })
     }
 
     case 'reset_mfa': {
+      const revokeError = await disconnectClaude(userId)
+      if (revokeError) return NextResponse.json({ error: revokeError }, { status: 400 })
+
       // Removes the user's authenticator app so they set up a new one at next sign-in
       const { data, error } = await serverSupabase.auth.admin.mfa.listFactors({ userId })
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
@@ -281,4 +288,14 @@ export async function DELETE(request: Request) {
   }
 
   return NextResponse.json({ success: true })
+}
+
+/** Ends every Claude connection of a user. Returns an error message, or null. */
+async function disconnectClaude(userId: string): Promise<string | null> {
+  const db = getServerSupabase()
+  for (const table of ['mcp_oauth_codes', 'mcp_tokens']) {
+    const { error } = await db.from(table).delete().eq('user_id', userId)
+    if (error) return error.message
+  }
+  return null
 }

@@ -1,3 +1,4 @@
+import { claudeRoutineIsRunning } from '@/lib/claude-routine'
 import { NextResponse } from 'next/server'
 import { getServerSupabase } from '@/lib/supabase'
 import { tavily } from '@tavily/core'
@@ -105,6 +106,13 @@ export async function GET(request: Request) {
     // Auth — fails closed (was a Mozilla User-Agent bypass; trivially spoofed).
     const authError = verifyCronAuth(request)
     if (authError) return authError
+
+    if (await claudeRoutineIsRunning()) {
+      return NextResponse.json({
+        message: 'Press search is being done by the Claude routine, Tavily is standing by',
+        stats: { scanned: 0, claude_routine: true }
+      })
+    }
 
     // 1. Get Tavily API key from service_api_keys
     const { data: keyData } = await supabase

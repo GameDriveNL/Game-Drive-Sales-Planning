@@ -61,6 +61,18 @@ export async function middleware(req: NextRequest) {
     return res
   }
 
+  // The Claude connector checks its own bearer token, and the OAuth steps before
+  // anyone is signed in have to be reachable (see lib/mcp/auth.ts).
+  if (
+    pathname === '/api/mcp' ||
+    pathname === '/api/mcp/oauth/register' ||
+    pathname === '/api/mcp/oauth/token' ||
+    pathname.startsWith('/.well-known/oauth-protected-resource') ||
+    pathname.startsWith('/.well-known/oauth-authorization-server')
+  ) {
+    return res
+  }
+
   // These two are called server to server (game creation, onboarding cron)
   // without a browser session, so the middleware lets them through. Each
   // route checks for itself: `Authorization: Bearer CRON_SECRET` or a signed
@@ -76,6 +88,19 @@ export async function middleware(req: NextRequest) {
   // signature in the URL (lib/webhook-sig.ts), so it needs no session.
   if (pathname.startsWith('/api/sullygnome-collect')) {
     return res
+  }
+
+  // Signing in (and two-factor) ends on the home page, so a Claude connection
+  // that had to stop for it is remembered and picked up again from there.
+  const connectPath = '/mcp/authorize'
+  const resumeTo = req.cookies.get('gd_return')?.value
+  const rememberConnect = (to: NextResponse) => {
+    if (pathname === connectPath) {
+      to.cookies.set('gd_return', pathname + req.nextUrl.search, {
+        httpOnly: true, sameSite: 'lax', secure: req.nextUrl.protocol === 'https:', maxAge: 600, path: '/',
+      })
+    }
+    return to
   }
 
   const session =
@@ -98,14 +123,20 @@ export async function middleware(req: NextRequest) {
     const mfaUrl = req.nextUrl.clone()
     mfaUrl.pathname = '/auth/mfa'
     mfaUrl.search = ''
-    return NextResponse.redirect(mfaUrl)
+    return rememberConnect(NextResponse.redirect(mfaUrl))
   }
 
   // If no session and not on login page, redirect to login
   if (!session && pathname !== '/login') {
     const loginUrl = req.nextUrl.clone()
     loginUrl.pathname = '/login'
-    return NextResponse.redirect(loginUrl)
+    return rememberConnect(NextResponse.redirect(loginUrl))
+  }
+
+  if (session && pathname === '/' && resumeTo?.startsWith(connectPath + '?')) {
+    const to = NextResponse.redirect(new URL(resumeTo, req.url))
+    to.cookies.delete('gd_return')
+    return to
   }
 
   // If session exists and on login page, redirect to dashboard

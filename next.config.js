@@ -1,5 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async headers() {
+    return [{
+      // The page where someone allows Claude into their account must never be framed
+      source: '/mcp/authorize',
+      headers: [
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+      ],
+    }]
+  },
   images: {
     domains: [
       'cdn.akamai.steamstatic.com',

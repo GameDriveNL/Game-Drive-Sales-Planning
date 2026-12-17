@@ -1,11 +1,9 @@
-import { isSteamPage } from '@/lib/coverage-metrics'
 import { NextRequest, NextResponse } from 'next/server'
-import { matchesGameBlacklist } from '@/lib/coverage-confidence'
+import { applyScoreResult, SENTIMENT_VALUES } from '@/lib/coverage-scoring'
+import { claudeRoutineIsRunning } from '@/lib/claude-routine'
 import { getServerSupabase } from '@/lib/supabase'
 import { GoogleGenAI } from '@google/genai'
-import { sendDiscordNotification } from '@/lib/discord'
 import { getGeminiConfig } from '@/lib/gemini-config'
-import { inferTerritory } from '@/lib/territory'
 import { verifyCronAuth } from '@/lib/cron-auth'
 import { looksLikeLimit, recordServiceLimit } from '@/lib/service-limits'
 
@@ -20,8 +18,6 @@ const COVERAGE_TYPES = [
   'news', 'review', 'preview', 'interview', 'trailer', 'stream',
   'video', 'guide', 'round-up', 'mention', 'feature', 'article'
 ]
-
-const SENTIMENT_VALUES = ['positive', 'negative', 'neutral', 'mixed']
 
 const BATCH_SIZE = 5
 
@@ -183,107 +179,6 @@ Respond with ONLY valid JSON:
 {"relevance_score": <number>, "relevance_reasoning": "<string>", "suggested_type": "<string>", "sentiment": "<string>", "is_ai_generated": <boolean>, "territory": "<string or null>"}`
 }
 
-// Apply score result to an item and update the database
-async function applyScoreResult(
-  supabase: ReturnType<typeof getSupabase>,
-  item: Record<string, unknown>,
-  parsed: BatchScoreResult | Record<string, unknown>,
-  gameName: string,
-  outletName: string,
-  outlet: Record<string, unknown> | null
-): Promise<{ approved: boolean }> {
-  const score = Math.max(0, Math.min(100, Number(parsed.relevance_score) || 0))
-  const suggestedType = COVERAGE_TYPES.includes(parsed.suggested_type as string) ? parsed.suggested_type as string : 'article'
-  const sentiment = SENTIMENT_VALUES.includes(parsed.sentiment as string) ? parsed.sentiment as string : 'neutral'
-
-  // Determine approval
-  let approvalStatus: string | undefined
-  if (!['auto_approved', 'manually_approved', 'rejected'].includes(String(item.approval_status))) {
-    // Recall boost (B29): lowered auto-reject threshold 50 → 30 so borderline
-    // items appear as pending_review for Stephanie to triage instead of being
-    // silently dropped. Auto-approve threshold stays at 80 to avoid false
-    // positives in the curated feed.
-    if (score >= 80) approvalStatus = 'auto_approved'
-    else if (score < 30) approvalStatus = 'rejected'
-    else approvalStatus = 'pending_review'
-    // A blacklist word set for this game wins over the score: a different game
-    // with a near identical name scores very high
-    if (approvalStatus !== 'rejected') {
-      const meta = (item.source_metadata || {}) as Record<string, unknown>
-      const text = [item.title, item.url, meta.description_snippet, meta.description].filter(Boolean).join(' ')
-      if (await matchesGameBlacklist(supabase, item.game_id as string | null, text)) approvalStatus = 'rejected'
-    }
-  }
-
-  const isAiGenerated = parsed.is_ai_generated === true
-
-  // Territory: prefer scanner-set value, then AI suggestion, then infer from outlet domain
-  let territory = item.territory as string | null
-  if (!territory && parsed.territory && typeof parsed.territory === 'string') {
-    territory = parsed.territory as string
-  }
-  if (!territory) {
-    const outletDomain = String(outlet?.domain || '')
-    territory = inferTerritory(outletDomain)
-  }
-
-  const updates: Record<string, unknown> = {
-    relevance_score: score,
-    relevance_reasoning: String(parsed.relevance_reasoning || ''),
-    sentiment,
-    is_ai_generated: isAiGenerated,
-    updated_at: new Date().toISOString(),
-  }
-
-  // Propagate outlet traffic to item if missing
-  if (!item.monthly_unique_visitors && outlet?.monthly_unique_visitors) {
-    updates.monthly_unique_visitors = outlet.monthly_unique_visitors
-  }
-
-  // Only update territory if we have a value and the item doesn't already have one
-  if (territory && !item.territory) {
-    updates.territory = territory
-  }
-
-  // Always update coverage_type with AI suggestion unless manually set
-  if (!item.coverage_type || item.coverage_type === 'article' || item.coverage_type === 'news') {
-    updates.coverage_type = suggestedType
-  }
-
-  if (approvalStatus) {
-    updates.approval_status = approvalStatus
-    if (approvalStatus === 'auto_approved') {
-      updates.approved_at = new Date().toISOString()
-    }
-  }
-
-  await supabase.from('coverage_items').update(updates).eq('id', item.id)
-
-  // Send Discord notification for newly auto-approved items
-  if (approvalStatus === 'auto_approved') {
-    try {
-      await sendDiscordNotification({
-        id: item.id as string,
-        title: (item.title as string) || '',
-        url: (item.url as string) || '',
-        territory: (item.territory as string) || '',
-        coverage_type: (updates.coverage_type as string) || (item.coverage_type as string) || 'article',
-        review_score: item.review_score as number | null,
-        monthly_unique_visitors: isSteamPage(item.url) ? 0 : Number(outlet?.monthly_unique_visitors || 0),
-        outlet_name: outletName,
-        outlet_tier: String(outlet?.tier || 'untiered'),
-        game_name: gameName,
-        client_id: item.client_id as string,
-        game_id: item.game_id as string,
-      })
-    } catch (discordErr) {
-      console.error(`Discord notification error for item ${item.id}:`, discordErr)
-    }
-  }
-
-  return { approved: approvalStatus === 'auto_approved' }
-}
-
 // GET /api/cron/coverage-enrich — Process unscored coverage items (batch mode: 5 items per Gemini call)
 export async function GET(request: NextRequest) {
   // Auth — fails closed (was a Mozilla User-Agent bypass; trivially spoofed).
@@ -293,6 +188,10 @@ export async function GET(request: NextRequest) {
   const supabase = getSupabase()
 
   try {
+    if (await claudeRoutineIsRunning()) {
+      return NextResponse.json({ message: 'Coverage is being scored by the Claude routine, Gemini is standing by', enriched: 0 })
+    }
+
     // Get Gemini config (API key + model)
     const gemini = await getGeminiConfig(supabase)
 

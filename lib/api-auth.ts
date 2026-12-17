@@ -18,6 +18,7 @@ import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
+import { AsyncLocalStorage } from 'async_hooks'
 import { getServerSupabase } from '@/lib/supabase'
 import { getAal, isMfaEnforced } from '@/lib/mfa'
 import {
@@ -38,8 +39,17 @@ type HeaderSource = { headers: { get: (name: string) => string | null } }
 const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 const forbidden = () => NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
-/** Resolves the signed in, active, two-factor verified user, or null. */
-export async function getCaller(): Promise<Caller | null> {
+const actingUser = new AsyncLocalStorage<string>()
+
+/**
+ * Runs a route handler in process as this user, for the Claude connector, which
+ * has already checked the user's token and has no session cookie.
+ */
+export function runAsUser<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  return actingUser.run(userId, fn)
+}
+
+async function sessionUserId(): Promise<string | null> {
   const supabase = createRouteHandlerClient({ cookies })
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
@@ -49,17 +59,24 @@ export async function getCaller(): Promise<Caller | null> {
     const { data: { session } } = await supabase.auth.getSession()
     if (getAal(session?.access_token) !== 'aal2') return null
   }
+  return user.id
+}
+
+/** Resolves the signed in, active, two-factor verified user, or null. */
+export async function getCaller(): Promise<Caller | null> {
+  const userId = actingUser.getStore() ?? (await sessionUserId())
+  if (!userId) return null
 
   const admin = getServerSupabase()
   const [profileRes, permsRes] = await Promise.all([
-    admin.from('user_profiles').select('*').eq('id', user.id).single(),
-    admin.from('user_permissions').select('*').eq('user_id', user.id),
+    admin.from('user_profiles').select('*').eq('id', userId).single(),
+    admin.from('user_permissions').select('*').eq('user_id', userId),
   ])
   const profile = profileRes.data as UserProfile | null
   if (!profile || !profile.is_active) return null
 
   return {
-    userId: user.id,
+    userId,
     profile,
     permissions: (permsRes.data as UserPermission[]) || [],
   }

@@ -258,6 +258,24 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'claude',
+    title: 'Using GameDrive from Claude',
+    blocks: [
+      { kind: 'p', text: 'You can connect GameDrive to Claude and work in it by asking: plan sales, pull a client report, review and add press coverage, build outlet lists, put something on the Feedback board. Claude acts as you, with your own permissions and clients. It cannot see API keys or manage users.' },
+      { kind: 'h3', text: 'Connecting' },
+      { kind: 'steps', items: [
+        'Open Settings, then Claude, and copy the link at the top.',
+        'In claude.ai open Settings, then Connectors, and click Add custom connector. On a Claude Team plan an owner does this once for everyone.',
+        'Name it GameDrive, paste the link and click Add.',
+        'Click Connect, sign in to GameDrive as yourself and click Allow.',
+      ]},
+      { kind: 'h3', text: 'Disconnecting' },
+      { kind: 'p', text: 'Settings, then Claude, lists your connection and the changes made from Claude. Press Disconnect to cut it off. Superadmins see and can disconnect everyone.' },
+      { kind: 'h3', text: 'The daily routine' },
+      { kind: 'p', text: 'Claude can score new coverage and search the web for missed articles every day. Settings, then Claude, has the task to paste into Claude. While it runs, GameDrive pauses its own Gemini scoring and Tavily search, and switches them back on if it misses 36 hours.' },
+    ],
+  },
+  {
     id: 'common-tasks',
     title: 'Common workflows',
     blocks: [

@@ -1,0 +1,74 @@
+.page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8f8fa;
+  padding: 24px;
+}
+
+.card {
+  width: 100%;
+  max-width: 440px;
+  background: #fff;
+  border: 1px solid #e2e4ea;
+  border-radius: 14px;
+  padding: 32px;
+  box-shadow: 0 8px 30px rgba(26, 26, 46, 0.06);
+}
+
+.card h1 {
+  font-size: 22px;
+  color: #1a1a2e;
+  margin: 0 0 16px;
+}
+
+.card p {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #44445a;
+  margin: 0 0 12px;
+}
+
+.card .who {
+  font-size: 13px;
+  color: #6b6b82;
+}
+
+.card .error {
+  color: #b8232f;
+}
+
+.buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.allow,
+.cancel {
+  padding: 10px 22px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.allow {
+  background: #b8232f;
+  color: #fff;
+  border: 1px solid #b8232f;
+}
+
+.cancel {
+  background: #fff;
+  color: #44445a;
+  border: 1px solid #e2e4ea;
+}
+
+.allow:disabled,
+.cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

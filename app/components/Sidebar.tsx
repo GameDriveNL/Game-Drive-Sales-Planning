@@ -159,11 +159,14 @@ export function Sidebar() {
     hasAccess(item.feature, 'view')
   )
 
-  const canSeeSettings =
+  const canSeeAdminSettings =
     hasAccess('api_settings', 'view') ||
     hasAccess('client_management', 'view') ||
     hasAccess('platform_settings', 'view') ||
     isSuperAdmin
+  // Everyone has Settings > Claude; people with nothing else land straight on it
+  const canSeeSettings = true
+  const settingsHref = canSeeAdminSettings ? '/settings' : '/settings/claude'
 
   const isSettingsActive = pathname.startsWith('/settings')
   const isManualActive = pathname.startsWith('/manual')
@@ -319,7 +322,7 @@ export function Sidebar() {
           <div className={collapsed ? styles.settingsSectionCollapsed : styles.settingsSection}>
             {collapsed ? (
               <Link
-                href="/settings"
+                href={settingsHref}
                 className={isSettingsActive ? styles.navItemCollapsedActive : styles.navItemCollapsed}
                 title="Settings"
               >
@@ -333,7 +336,7 @@ export function Sidebar() {
               </Link>
             ) : (
               <Link
-                href="/settings"
+                href={settingsHref}
                 className={isSettingsActive ? styles.navItemActive : styles.navItem}
               >
                 <div className={styles.navIcon}>

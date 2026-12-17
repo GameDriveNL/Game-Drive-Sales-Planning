@@ -109,6 +109,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   'sullygnome-import': p('pr_coverage', 'pr_coverage', 'client'),
 
   // Open to every signed in user
+  'mcp-connections': p('any', 'any', 'shared', true), // own Claude connections; the route scopes by user
   'chatbot': p('any', 'any', 'unrestricted', true),
   'feedback': p('any', 'any', 'shared'),
   'social-caption': p('any', 'any', 'shared', true),

@@ -20,6 +20,7 @@ const SETTINGS_TABS: SettingsTab[] = [
   { name: 'Platforms', href: '/settings/platforms', feature: 'platform_settings' },
   { name: 'Product Matching', href: '/settings/product-matching', feature: 'api_settings' },
   { name: 'Users', href: '/settings/users', feature: null, superadminOnly: true },
+  { name: 'Claude', href: '/settings/claude', feature: null },
 ]
 
 export default function SettingsLayout({
