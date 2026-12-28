@@ -35,7 +35,7 @@ Live production system, not a build-from-scratch project — 130+ commits from 2
 
 ### Actual data sources (as built — NOT Apify)
 
-- **Tavily** (`TAVILY_API_KEY`) — web search discovery. Runs in `app/api/cron/tavily-scan` (2x/day) and powers manual backfill (`app/api/coverage-backfill`).
+- **Tavily** (`TAVILY_API_KEY`) — web search discovery. Runs in `app/api/cron/tavily-scan` (once a day, 06:00 UTC) and powers manual backfill (`app/api/coverage-backfill`).
 - **RSS** (`rss-parser`) — `app/api/cron/rss-scan` (hourly, per-outlet feeds) + `app/api/cron/google-news-scan` (every 4h, 8 languages).
 - **YouTube Data API** (`YOUTUBE_DATA_API_KEY`) — `lib/youtube-data-api.ts`, plus `app/api/cron/youtube-rss-poll` (every 30 min) for tracked creator channels ("Creator Watch").
 - **Twitch Helix** (`TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET`) — VODs, live streams, clips.
